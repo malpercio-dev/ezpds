@@ -194,7 +194,7 @@ the rest. The OAuth endpoints live in [`custos-oauth`](../custos-oauth/AGENTS.md
 | `put_record.rs` | `POST /xrpc/com.atproto.repo.putRecord` |
 | `delete_record.rs` | `POST /xrpc/com.atproto.repo.deleteRecord` |
 | `describe_repo.rs` | `GET /xrpc/com.atproto.repo.describeRepo` |
-| `service_proxy.rs` | `GET/POST /xrpc/{app.bsky,chat.bsky,com.atproto.moderation}.*` — dual-path proxy (namespace defaults / SSRF-guarded header targets); dispatch, munge routing, and the header-forwarding seam are in the module doc |
+| `service_proxy.rs` | `GET/POST /xrpc/{app.bsky,chat.bsky,com.atproto.moderation}.*`, plus any NSID outside `com.atproto.*` sent with an `atproto-proxy` header — dual-path proxy (namespace defaults / SSRF-guarded header targets); dispatch, munge routing, and the header-forwarding seam are in the module doc |
 | `get_preferences.rs` | `GET /xrpc/app.bsky.actor.getPreferences` — local read, registered ahead of the catch-all; app-password callers never see full-access-only types unless minted with the personal-details grant (ADR-0033) |
 | `put_preferences.rs` | `POST /xrpc/app.bsky.actor.putPreferences` — local scope-limited write; an ungranted app-password write preserves full-access-only entries |
 | `preference_scope.rs` | shared (non-handler): which preference `$type`s are full-access-only, matching the reference PDS; the personal-details grant is the one divergence (ADR-0033) |

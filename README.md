@@ -81,10 +81,12 @@ request in the [`bruno/`](bruno/) collection (CI-enforced parity via
   upload/download with GC, repo export/import (CAR), the firehose
   (`subscribeRepos`), handle/DID resolution, PLC operation signing, and the
   admin takedown surface.
-- **Service proxy** — catch-all dispatches `app.bsky.*` and
-  `com.atproto.moderation.*` to the AppView (with read-after-write munging for
-  the account's own writes) and `chat.bsky.*` to the chat service; unmatched
-  NSIDs return `MethodNotImplemented`. `app.bsky.actor.{get,put}Preferences`
+- **Service proxy** — catch-all dispatches `app.bsky.*` to the AppView (with
+  read-after-write munging for the account's own writes), `chat.bsky.*` to the
+  chat service, and `com.atproto.moderation.*` to the labeler the
+  `atproto-proxy` header names. An NSID in any other namespace outside
+  `com.atproto.*` goes to the service that header names, so a third-party app
+  reaches its own AppView; other unmatched NSIDs return `MethodNotImplemented`. `app.bsky.actor.{get,put}Preferences`
   are served locally.
 - **OAuth 2.0** (with DPoP) — authorization-server metadata, `authorize`, PAR,
   `token`, client metadata, JWKS.

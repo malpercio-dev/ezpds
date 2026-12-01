@@ -1,7 +1,8 @@
 // pattern: Imperative Shell
 
-//! Catch-all XRPC proxy — `GET/POST /xrpc/app.bsky.*`, `/xrpc/chat.bsky.*`, and
-//! `/xrpc/com.atproto.moderation.*` — forwarding each request upstream under a freshly minted
+//! Catch-all XRPC proxy — `GET/POST /xrpc/app.bsky.*`, `/xrpc/chat.bsky.*`,
+//! `/xrpc/com.atproto.moderation.*`, and any NSID outside `com.atproto.*` sent with an
+//! `atproto-proxy` header — forwarding each request upstream under a freshly minted
 //! ES256 service-auth JWT signed by the account's repo key. Which upstream a request goes to —
 //! the namespace's configured default, or a target named by a caller's `atproto-proxy` header,
 //! and the SSRF guarding that entails — is `xrpc_dispatch.rs::xrpc_handler`'s doc; that's the
@@ -1485,6 +1486,85 @@ mod tests {
             .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["canUpload"], true);
+    }
+
+    // A third-party app reaches its own AppView through the user's PDS: the NSID is in no
+    // namespace this server knows, and the header alone names the destination.
+    #[tokio::test]
+    async fn third_party_nsid_with_header_is_proxied_to_the_named_service() {
+        let appview = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/xrpc/com.example.actor.getProfile"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
+            )
+            .expect(1)
+            .mount(&appview)
+            .await;
+
+        let base = test_state().await;
+        let mut config = (*base.config).clone();
+        with_master_key(&mut config);
+        seed_repo_key(&base.db).await;
+        let state = AppState {
+            core: custos_core::CoreState {
+                config: Arc::new(config),
+                ..base.core
+            },
+            ..base
+        };
+        crate::routes::test_utils::seed_did_document(
+            &state.db,
+            "did:web:api.example.com",
+            serde_json::json!({
+                "id": "did:web:api.example.com",
+                "service": [{
+                    "id": "#example_appview",
+                    "type": "ExampleAppView",
+                    "serviceEndpoint": appview.uri(),
+                }],
+            }),
+        )
+        .await;
+        let auth = bearer(&state);
+
+        let response = app(state)
+            .oneshot(
+                Request::builder()
+                    .uri("/xrpc/com.example.actor.getProfile")
+                    .header("authorization", auth)
+                    .header("atproto-proxy", "did:web:api.example.com#example_appview")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    // The third-party branch forwards on the caller's behalf, so it authenticates first; and
+    // `com.atproto.*` is this server's own namespace, which a header never hands to another
+    // service.
+    #[tokio::test]
+    async fn header_proxy_requires_auth_and_never_covers_com_atproto() {
+        for (nsid, auth, expected) in [
+            ("com.example.actor.getProfile", false, StatusCode::UNAUTHORIZED),
+            ("com.atproto.example.notServed", true, StatusCode::NOT_IMPLEMENTED),
+        ] {
+            let state = test_state().await;
+            let mut request = Request::builder()
+                .uri(format!("/xrpc/{nsid}"))
+                .header("atproto-proxy", "did:web:api.example.com#example_appview");
+            if auth {
+                request = request.header("authorization", bearer(&state));
+            }
+            let response = app(state)
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{nsid}");
+        }
     }
 
     #[tokio::test]
