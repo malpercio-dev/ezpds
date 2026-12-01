@@ -1549,8 +1549,16 @@ mod tests {
     #[tokio::test]
     async fn header_proxy_requires_auth_and_never_covers_com_atproto() {
         for (nsid, auth, expected) in [
-            ("com.example.actor.getProfile", false, StatusCode::UNAUTHORIZED),
-            ("com.atproto.example.notServed", true, StatusCode::NOT_IMPLEMENTED),
+            (
+                "com.example.actor.getProfile",
+                false,
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                "com.atproto.example.notServed",
+                true,
+                StatusCode::NOT_IMPLEMENTED,
+            ),
         ] {
             let state = test_state().await;
             let mut request = Request::builder()
