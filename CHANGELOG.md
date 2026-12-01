@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Changes are collected in `changelog.d/` during development and inserted here when
 `just set-version` prepares a release. There is intentionally no `Unreleased` section.
 
+## [0.20.1] - 2026-12-01
+
+### Fixed
+
+- Third-party atproto apps that have their own AppView (for example colibri.social) now work after login: an XRPC method outside `com.atproto.*` sent with an `atproto-proxy` header is forwarded to the service the header names, where it used to answer `501 MethodNotImplemented`.
+
+
+### Security
+
+- iroh is updated to 1.5, which lets `curve25519-dalek` move to 5.1.0 and clears RUSTSEC-2026-0620 (a scalar-multiplication bug in its AVX-512 backend).
+
+
 ## [0.20.0] - 2026-11-27
 
 ### Changed
