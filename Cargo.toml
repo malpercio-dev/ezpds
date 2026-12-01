@@ -244,7 +244,7 @@ argon2 = { version = "0.5", features = ["password-hash"] }
 hickory-resolver = { version = "0.26", features = ["tokio", "system-config"] }
 
 # Iroh QUIC tunnel — NAT-traversing device↔pds endpoint (pds)
-iroh = "1"
+iroh = "1.5"
 
 # Blob MIME detection (pds)
 infer = "0.19"
