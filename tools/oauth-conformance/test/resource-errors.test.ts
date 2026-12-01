@@ -176,3 +176,19 @@ test('an expired token is refused on a proxied endpoint too, not just a local on
   assertFlatXrpcError(res.json, 'expired token on a proxied endpoint');
   assert.equal(res.json.error, 'ExpiredToken');
 });
+
+test('REGRESSION: a third-party NSID sent with atproto-proxy reaches the proxy, not a 501', async () => {
+  // An app with its own AppView calls its methods on the user's PDS and names the destination
+  // in `atproto-proxy`. The server used to pick the upstream by NSID prefix alone, so every such
+  // call answered 501 MethodNotImplemented and the app was unusable right after a clean login.
+  // This token carries no `rpc:` grant, so the proxy's own scope check must be what refuses it:
+  // that proves the request was dispatched to the proxy and that the proxy is scope-gated.
+  const { accessToken, key } = await fullLogin(fixture, client, metadata, { scope: 'atproto' });
+
+  const res = await xrpc(fixture.baseUrl, 'com.example.actor.getProfile', key, accessToken, {
+    proxy: 'did:web:api.example.com#example_appview',
+  });
+  assert.equal(res.status, 403, res.text);
+  assertFlatXrpcError(res.json, 'ungranted third-party proxy call');
+  assert.equal(res.json.error, 'InsufficientScope');
+});

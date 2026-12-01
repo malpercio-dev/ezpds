@@ -88,7 +88,8 @@ layer, MM-398 for the response-output layer, MM-399 for the `validate`-flag reco
     The frozen pin is final: an upstream change after it is new work, never a silent SHA bump.
     The Friday [spaces-alpha-watch routine](../../../docs/operations/spaces-alpha-watch-routine.md)
     reports what upstream changes past it.
-  - Proxied namespaces (the rest of `app.bsky.*`, `chat.bsky.*`, `com.atproto.moderation.*`) are
+  - Proxied namespaces (the rest of `app.bsky.*`, `chat.bsky.*`, `com.atproto.moderation.*`, and
+    third-party NSIDs sent with an `atproto-proxy` header) are
     validated upstream and are deliberately not vendored.
 
 ## Adding or updating a document

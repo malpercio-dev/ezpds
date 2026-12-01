@@ -207,7 +207,7 @@ export async function xrpc(
   nsid: string,
   key: DpopKey,
   accessToken: string,
-  opts: { nonce?: string; scheme?: string } = {},
+  opts: { nonce?: string; scheme?: string; proxy?: string } = {},
 ): Promise<WireResponse> {
   const url = `${baseUrl}/xrpc/${nsid}`;
   const proof = await dpopProof(key, 'GET', url, {
@@ -221,6 +221,7 @@ export async function xrpc(
         // and assert the server refuses it.
         authorization: `${opts.scheme ?? 'DPoP'} ${accessToken}`,
         DPoP: proof,
+        ...(opts.proxy ? { 'atproto-proxy': opts.proxy } : {}),
       },
     }),
   );
