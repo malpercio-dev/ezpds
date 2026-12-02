@@ -128,6 +128,30 @@ pub fn normalize_scope_request(requested: &str) -> Result<String, String> {
     Ok(canonical.into_iter().collect::<Vec<_>>().join(" "))
 }
 
+/// The granted scope in the client's own spelling, for the token response's `scope`.
+///
+/// `granted` is the canonical grant this server stores and enforces. `requested` is the scope
+/// string the client sent. Each requested token whose canonical form was granted is returned
+/// exactly as the client wrote it, in the client's order. A granted token the client never
+/// spelled (a permission-set expansion) follows in its canonical form. The result names
+/// exactly the granted set, so a client that looks for its own scope strings in the response
+/// finds them, as it does against the reference authorization server.
+pub fn respell_granted_scope(requested: &str, granted: &str) -> String {
+    let mut remaining: Vec<&str> = granted.split_whitespace().collect();
+    let mut out: Vec<&str> = Vec::new();
+    for raw in requested.split_whitespace() {
+        let Some(canonical) = normalize_token(raw) else {
+            continue;
+        };
+        if let Some(pos) = remaining.iter().position(|g| *g == canonical) {
+            remaining.remove(pos);
+            out.push(raw);
+        }
+    }
+    out.extend(remaining);
+    out.join(" ")
+}
+
 /// Intersect two scope-token sets by canonical token string, returning the tokens present in
 /// **both**, sorted and de-duplicated.
 ///
@@ -1899,6 +1923,36 @@ mod tests {
             "atproto space:com.atmoboards.forum?action=bogus",
             &space_req(SpaceOp::Read, NO_COLLECTIONS)
         ));
+    }
+
+    // ── respell ───────────────────────────────────────────────────────────────
+
+    #[test]
+    fn respell_returns_granted_tokens_as_the_client_wrote_them() {
+        // A client's own ordering of tokens and of `collection` values, which canonical form sorts.
+        let requested =
+            "atproto space:email.atmos.mailbox?authority=did:plc:abc234567abc234567abc234\
+            &skey=primary&collection=email.atmos.message&collection=email.atmos.folderRevision\
+            &action=read&action=create&manage=create repo:app.bsky.feed.post blob:image/*";
+        let granted = normalize_scope_request(requested).unwrap();
+        assert_ne!(
+            granted, requested,
+            "the canonical form reorders this request"
+        );
+        assert_eq!(respell_granted_scope(requested, &granted), requested);
+    }
+
+    #[test]
+    fn respell_names_exactly_the_granted_set() {
+        let requested =
+            "atproto repo:app.bsky.feed.post repo:app.bsky.feed.post blob:image/* bogus";
+        // The user declined `blob:image/*`, and the grant carries a token the client never spelled.
+        let granted = "atproto repo:app.bsky.feed.like repo:app.bsky.feed.post";
+        assert_eq!(
+            respell_granted_scope(requested, granted),
+            "atproto repo:app.bsky.feed.post repo:app.bsky.feed.like"
+        );
+        assert_eq!(respell_granted_scope("", granted), granted);
     }
 
     // ── include ───────────────────────────────────────────────────────────────

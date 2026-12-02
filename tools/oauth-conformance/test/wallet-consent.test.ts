@@ -437,3 +437,31 @@ test('the status poll is throttled with slow_down', async () => {
   assert.equal(second.status, 429);
   assert.equal(second.json.status, 'slow_down');
 });
+
+test('REGRESSION: a wallet-approved token response keeps the client\'s scope spelling', async () => {
+  // The wallet approves the canonical scope it previewed. The client still has to find its own
+  // spelling in the token response: a client that did not find it treated an approved login as
+  // a refused one (see the matching test in refresh.test.ts).
+  const requested = 'transition:generic atproto';
+  const { requestId, verifier } = await startWalletRequest({ scope: requested });
+
+  const { response } = await approveWithDeviceKey(fixture.baseUrl, {
+    ...signerFor(requestId),
+    grantedScope: SCOPE,
+  });
+  assert.equal(response.status, 200, `the signed approval must be accepted: ${response.text}`);
+
+  const completed = await completeWalletConsent(fixture.baseUrl, requestId);
+  const code = completed.params.get('code');
+  assert.ok(code, `completion must yield an authorization code: ${completed.location}`);
+
+  const exchange = await tokenRequestWithNonceRetry(metadata, await generateDpopKey(), {
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: REDIRECT_URI,
+    client_id: CLIENT_ID,
+    code_verifier: verifier,
+  });
+  assert.equal(exchange.final.status, 200, `token exchange must succeed: ${exchange.final.text}`);
+  assert.equal(exchange.final.json.scope, requested);
+});

@@ -191,6 +191,7 @@ pub(super) async fn handle_authorization_code(
     // `auth/oauth_scopes.rs` enforces it per route and `extractors.rs` reads the token's
     // scope claim on every authenticated request.
     let granted_scope = terms.scope(auth_code.scope);
+    let client_scope = auth_code.client_scope;
 
     // The grant's agent record, the refresh token that belongs to it, and the audit event that
     // marks it used commit together: no refresh family exists that My agents cannot revoke.
@@ -216,6 +217,7 @@ pub(super) async fn handle_authorization_code(
             jkt.as_deref(),
             &registration_id,
             terms.resource,
+            client_scope.as_deref(),
         )
         .await?;
         super::audit_token_exchanged(
@@ -278,7 +280,7 @@ pub(super) async fn handle_authorization_code(
             token_type: super::token_type(jkt.as_deref()),
             expires_in: terms.ttl_secs(),
             refresh_token: refresh.plaintext,
-            scope: granted_scope,
+            scope: super::response_scope(client_scope.as_deref(), granted_scope),
             sub: auth_code.did,
         }),
     )
@@ -339,6 +341,7 @@ mod tests {
             "https://app.example.com/callback",
             "atproto",
             dpop_jkt,
+            None,
             None,
         )
         .await
@@ -844,6 +847,7 @@ mod tests {
             "com.atproto.access",
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -1037,6 +1041,7 @@ mod tests {
             "atproto",
             None,
             resource,
+            None,
         )
         .await
         .unwrap();
@@ -1188,6 +1193,7 @@ mod tests {
             scope,
             None,
             resource,
+            None,
         )
         .await
         .unwrap();

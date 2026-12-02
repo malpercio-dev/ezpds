@@ -514,6 +514,7 @@ pub async fn post_authorization_complete(
         &completed.granted_scope,
         completed.dpop_jkt.as_deref(),
         completed.resource.as_deref(),
+        completed.client_scope.as_deref(),
     )
     .await
     {
@@ -632,6 +633,7 @@ mod tests {
             user_agent: Some("test/1.0"),
             dpop_jkt: None,
             resource: None,
+            client_scope: None,
             ttl_secs: 300,
         };
         crate::db::pending_oauth_authorizations::insert_pending_authorization(&state.db, &new)
@@ -1119,6 +1121,7 @@ mod tests {
             user_agent: None,
             dpop_jkt: None,
             resource: None,
+            client_scope: None,
             ttl_secs: -10,
         };
         crate::db::pending_oauth_authorizations::insert_pending_authorization(&state.db, &new)
@@ -1343,6 +1346,7 @@ mod tests {
             user_agent: None,
             dpop_jkt: None,
             resource: None,
+            client_scope: None,
             ttl_secs: 300,
         };
         crate::db::pending_oauth_authorizations::insert_pending_authorization(&state.db, &new)

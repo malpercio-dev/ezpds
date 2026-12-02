@@ -104,6 +104,9 @@ pub struct AuthorizeQuery {
     /// The RFC 8707 resource indicator pushed at PAR, which decides whether the grant is
     /// recorded as an MCP connector (see the token endpoint's `link_grant_record`).
     pub resource: Option<String>,
+    /// The scope string as the client sent it, where `scope` is its canonical form. The token
+    /// response answers in this spelling.
+    pub client_scope: Option<String>,
 }
 
 /// Raw query parameters for `GET /oauth/authorize`.
@@ -152,6 +155,11 @@ pub struct ConsentForm {
     /// PAR, so a hidden field is a fine carrier here (unlike the DPoP binding).
     #[serde(default)]
     pub resource: String,
+    /// Round-tripped hidden field: the scope string as the client sent it, empty when unknown.
+    /// It only chooses the spelling of the token response's `scope`; the grant is decided from
+    /// `scope` and the checkboxes, so a tampered value cannot widen it.
+    #[serde(default)]
+    pub client_scope: String,
     /// Handle or DID entered by the user to identify the account being authorized.
     /// `None` when the field is absent (e.g. deny submissions don't send credentials).
     pub identifier: Option<String>,
@@ -299,6 +307,7 @@ async fn resolve_authorize_params(
         login_hint: stored.login_hint,
         dpop_jkt: stored.dpop_jkt,
         resource: stored.resource,
+        client_scope: stored.client_scope,
     })
 }
 
@@ -398,6 +407,7 @@ async fn resolve_plain_connector_request(
         login_hint: present(&raw.login_hint),
         dpop_jkt: None,
         resource: raw.resource,
+        client_scope: present(&raw.scope),
     })
 }
 
@@ -676,6 +686,7 @@ pub async fn get_authorization(
         None,
         wallet.as_ref(),
         &spaces,
+        params.client_scope.as_deref(),
     ))
     .into_response()
 }
@@ -757,6 +768,7 @@ async fn create_pending_request(
         user_agent: user_agent.as_deref(),
         dpop_jkt: params.dpop_jkt.as_deref(),
         resource: params.resource.as_deref(),
+        client_scope: params.client_scope.as_deref(),
         ttl_secs: PENDING_REQUEST_TTL_SECS,
     };
     if insert_pending_authorization(&state.db, &new).await.is_err() {
@@ -1048,6 +1060,7 @@ pub async fn post_authorization(State(state): State<CoreState>, body: String) ->
             // omitted here; the user retries the password form (or reloads to get the wallet code).
             None,
             &spaces,
+            Some(form.client_scope.as_str()),
         ))
         .into_response()
     };
@@ -1213,6 +1226,7 @@ pub async fn post_authorization(State(state): State<CoreState>, body: String) ->
         // keeps its pending request server-side and does bind (see `oauth_consent.rs`).
         None,
         resource,
+        Some(form.client_scope.as_str()).filter(|s| !s.is_empty()),
     )
     .await
     {
@@ -2244,10 +2258,14 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let html = body_string(response).await;
         assert!(html.contains("This app connects through mcp.example.com."));
-        assert!(html.contains("repo:app.bsky.feed.post"));
-        assert!(!html.contains("identity:*"), "above the connector ceiling");
+        let offered =
+            |scope: &str| html.contains(&format!(r#"name="granted_scope" value="{scope}""#));
+        assert!(offered("repo:app.bsky.feed.post"));
+        // The page still carries the client's own scope string, to spell the token response.
+        // What it offers the user stops at the connector ceiling.
+        assert!(!offered("identity:*"), "above the connector ceiling");
         assert!(
-            !html.contains("transition:generic"),
+            !offered("transition:generic"),
             "above the connector ceiling"
         );
         assert!(html.contains(r#"name="resource" value="https://mcp.example.com/mcp""#));

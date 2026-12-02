@@ -750,6 +750,7 @@ mod tests {
             "atproto transition:generic",
             None,
             None,
+            None,
         )
         .await
         .unwrap();

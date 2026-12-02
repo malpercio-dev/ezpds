@@ -244,12 +244,26 @@ pub struct TokenResponse {
     pub token_type: &'static str,
     pub expires_in: u64,
     pub refresh_token: String,
+    /// The granted scope, spelled as the client spelled it (see [`response_scope`]).
     pub scope: String,
     /// The authenticated account's DID (AT Protocol OAuth: required in the token response).
     pub sub: String,
 }
 
 // ── Helper functions ────────────────────────────────────────────────────────────
+
+/// The token response's `scope`: the grant in the client's own spelling when the flow kept the
+/// string the client sent (V086), and in canonical form otherwise. The access token and the
+/// stored grant stay canonical. Clients look for their own scope strings in this field, and the
+/// reference authorization server returns them unchanged.
+fn response_scope(client_scope: Option<&str>, granted_scope: String) -> String {
+    match client_scope {
+        Some(requested) => {
+            custos_core::auth::oauth_scopes::respell_granted_scope(requested, &granted_scope)
+        }
+        None => granted_scope,
+    }
+}
 
 /// Claims for an OAuth 2.0 AT+JWT access token (RFC 9068).
 #[derive(Serialize)]

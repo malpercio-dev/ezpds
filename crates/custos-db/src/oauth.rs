@@ -124,7 +124,8 @@ pub async fn get_oauth_client(
 /// flow carries no binding (a PAR without a DPoP header, or the password-consent POST,
 /// which deliberately drops it). When present, the token endpoint requires the redeeming
 /// proof to use that same key. `resource` is the RFC 8707 resource indicator the client named
-/// at PAR, which the exchange reads to classify the grant (V077).
+/// at PAR, which the exchange reads to classify the grant (V077). `client_scope` is the scope
+/// string as the client sent it (V086), which the token response answers in.
 #[allow(clippy::too_many_arguments)]
 pub async fn store_authorization_code<'e, E>(
     executor: E,
@@ -137,6 +138,7 @@ pub async fn store_authorization_code<'e, E>(
     scope: &str,
     dpop_jkt: Option<&str>,
     resource: Option<&str>,
+    client_scope: Option<&str>,
 ) -> Result<(), sqlx::Error>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
@@ -144,8 +146,8 @@ where
     sqlx::query(
         "INSERT INTO oauth_authorization_codes \
          (code, client_id, did, code_challenge, code_challenge_method, redirect_uri, scope, \
-          dpop_jkt, resource, expires_at, created_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+60 seconds'), datetime('now'))",
+          dpop_jkt, resource, client_scope, expires_at, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+60 seconds'), datetime('now'))",
     )
     .bind(code)
     .bind(client_id)
@@ -156,6 +158,7 @@ where
     .bind(scope)
     .bind(dpop_jkt)
     .bind(resource)
+    .bind(client_scope)
     .execute(executor)
     .await?;
     Ok(())
@@ -224,6 +227,8 @@ pub struct AuthCodeRow {
     pub dpop_jkt: Option<String>,
     /// The RFC 8707 resource indicator named at PAR, if any.
     pub resource: Option<String>,
+    /// The scope string as the client sent it (V086); `None` on a code minted without one.
+    pub client_scope: Option<String>,
 }
 
 /// Retrieve an authorization code without consuming it.
@@ -238,7 +243,8 @@ pub struct AuthCodeRow {
 /// after all checks pass. The SELECT+DELETE are serialized due to `max_connections(1)`
 /// on the pool, preventing TOCTOU races.
 /// The raw column tuple `get_authorization_code` selects, in SELECT order:
-/// client_id, did, code_challenge, code_challenge_method, redirect_uri, scope, dpop_jkt, resource.
+/// client_id, did, code_challenge, code_challenge_method, redirect_uri, scope, dpop_jkt, resource,
+/// client_scope.
 type AuthCodeColumns = (
     String,
     String,
@@ -246,6 +252,7 @@ type AuthCodeColumns = (
     String,
     String,
     String,
+    Option<String>,
     Option<String>,
     Option<String>,
 );
@@ -256,7 +263,7 @@ pub async fn get_authorization_code(
 ) -> Result<Option<AuthCodeRow>, sqlx::Error> {
     let row: Option<AuthCodeColumns> = sqlx::query_as(
         "SELECT client_id, did, code_challenge, code_challenge_method, redirect_uri, scope, \
-             dpop_jkt, resource \
+             dpop_jkt, resource, client_scope \
              FROM oauth_authorization_codes \
              WHERE code = ? AND expires_at > datetime('now')",
     )
@@ -274,6 +281,7 @@ pub async fn get_authorization_code(
             scope,
             dpop_jkt,
             resource,
+            client_scope,
         )| {
             AuthCodeRow {
                 client_id,
@@ -284,6 +292,7 @@ pub async fn get_authorization_code(
                 scope,
                 dpop_jkt,
                 resource,
+                client_scope,
             }
         },
     ))
@@ -324,7 +333,8 @@ const REFRESH_REUSE_GRACE: &str = "-60 seconds";
 /// granted to this session, persisted so rotation carries the granted permissions forward.
 /// `jkt` is the DPoP key thumbprint binding this token to the client's keypair; `None` only for
 /// an unbound connector family, which then must carry `resource` (V078).
-/// `registration_id` is the grant's agent record (V077), carried to every rotation.
+/// `registration_id` is the grant's agent record (V077), carried to every rotation, as is
+/// `client_scope`, the scope string as the client sent it (V086).
 /// The session expires [`REFRESH_SESSION_TTL`] after insertion.
 #[allow(clippy::too_many_arguments)]
 pub async fn store_initial_oauth_refresh_token<'e, E>(
@@ -336,15 +346,16 @@ pub async fn store_initial_oauth_refresh_token<'e, E>(
     jkt: Option<&str>,
     registration_id: &str,
     resource: Option<&str>,
+    client_scope: Option<&str>,
 ) -> Result<(), sqlx::Error>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     sqlx::query(
         "INSERT INTO oauth_tokens \
-         (id, session_id, client_id, did, scope, jkt, registration_id, resource, expires_at, \
-          created_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?), datetime('now'))",
+         (id, session_id, client_id, did, scope, jkt, registration_id, resource, client_scope, \
+          expires_at, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?), datetime('now'))",
     )
     .bind(token_hash)
     .bind(token_hash)
@@ -354,6 +365,7 @@ where
     .bind(jkt)
     .bind(registration_id)
     .bind(resource)
+    .bind(client_scope)
     .bind(REFRESH_SESSION_TTL)
     .execute(executor)
     .await?;
@@ -376,15 +388,16 @@ pub async fn store_rotated_oauth_refresh_token<'e, E>(
     expires_at: &str,
     registration_id: &str,
     resource: Option<&str>,
+    client_scope: Option<&str>,
 ) -> Result<(), sqlx::Error>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     sqlx::query(
         "INSERT INTO oauth_tokens \
-         (id, session_id, client_id, did, scope, jkt, registration_id, resource, expires_at, \
-          created_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
+         (id, session_id, client_id, did, scope, jkt, registration_id, resource, client_scope, \
+          expires_at, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
     )
     .bind(token_hash)
     .bind(session_id)
@@ -394,6 +407,7 @@ where
     .bind(jkt)
     .bind(registration_id)
     .bind(resource)
+    .bind(client_scope)
     .bind(expires_at)
     .execute(executor)
     .await?;
@@ -422,6 +436,8 @@ pub struct RefreshTokenRow {
     pub superseded_within_grace: Option<bool>,
     /// The grant's agent record (V077) and its type. `None` for a family issued before V077.
     pub registration: Option<(String, crate::agent_auth::RegistrationType)>,
+    /// The scope string as the client sent it (V086), carried forward across rotations.
+    pub client_scope: Option<String>,
 }
 
 /// Retrieve a refresh token without consuming it.
@@ -433,7 +449,7 @@ pub struct RefreshTokenRow {
 /// Callers must hash the presented token before calling this function
 /// The raw column tuple `get_oauth_refresh_token` selects, in SELECT order:
 /// client_id, did, scope, jkt, session_id (coalesced), expires_at, superseded-within-grace,
-/// registration_id, registration_type, resource.
+/// registration_id, registration_type, resource, client_scope.
 type RefreshTokenColumns = (
     String,
     String,
@@ -442,6 +458,7 @@ type RefreshTokenColumns = (
     String,
     String,
     Option<bool>,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -467,7 +484,7 @@ pub async fn get_oauth_refresh_token(
         "SELECT t.client_id, t.did, t.scope, t.jkt, COALESCE(t.session_id, t.id), t.expires_at, \
              CASE WHEN t.superseded_at IS NULL THEN NULL \
                   ELSE t.superseded_at > datetime('now', ?) END, \
-             t.registration_id, a.registration_type, t.resource \
+             t.registration_id, a.registration_type, t.resource, t.client_scope \
              FROM oauth_tokens t \
              LEFT JOIN agent_identities a ON a.id = t.registration_id \
              WHERE t.id = ? AND t.expires_at > datetime('now') \
@@ -490,6 +507,7 @@ pub async fn get_oauth_refresh_token(
             registration_id,
             registration_type,
             resource,
+            client_scope,
         )| RefreshTokenRow {
             client_id,
             did,
@@ -501,6 +519,7 @@ pub async fn get_oauth_refresh_token(
             superseded_within_grace,
             registration: registration_id
                 .zip(registration_type.map(crate::agent_auth::RegistrationType::from_string)),
+            client_scope,
         },
     ))
 }
@@ -566,6 +585,9 @@ pub struct StoredPARParams {
     /// The RFC 8707 resource indicator the client named (V077); `None` when it named none.
     #[serde(default)]
     pub resource: Option<String>,
+    /// The scope string as the client sent it (V086), where `scope` is its canonical form.
+    #[serde(default)]
+    pub client_scope: Option<String>,
 }
 
 fn default_response_mode() -> String {
@@ -874,6 +896,7 @@ mod tests {
             "atproto",
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -948,6 +971,7 @@ mod tests {
             "atproto transition:generic",
             Some("jkt-thumbprint"),
             "reg_test",
+            None,
             None,
         )
         .await
