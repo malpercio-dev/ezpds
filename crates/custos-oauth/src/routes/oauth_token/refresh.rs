@@ -170,6 +170,8 @@ pub(super) async fn handle_refresh_token(
         "atproto".to_string()
     };
 
+    let client_scope = stored.client_scope;
+
     // Store the rotated refresh token — same session family, the session's absolute expiry
     // carried forward verbatim (rotation never extends a session), same grant record — and audit
     // the use, together. A family issued before grant records existed (V077) gets its record
@@ -203,6 +205,7 @@ pub(super) async fn handle_refresh_token(
             &stored.expires_at,
             &registration_id,
             terms.resource,
+            client_scope.as_deref(),
         )
         .await?;
         super::audit_token_exchanged(
@@ -257,7 +260,7 @@ pub(super) async fn handle_refresh_token(
             token_type: super::token_type(jkt.as_deref()),
             expires_in: terms.ttl_secs(),
             refresh_token: new_refresh.plaintext,
-            scope: granted_scope,
+            scope: super::response_scope(client_scope.as_deref(), granted_scope),
             sub: stored.did,
         }),
     )

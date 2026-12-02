@@ -290,6 +290,7 @@ pub async fn post_par(
         login_hint: form.login_hint.filter(|s| !s.is_empty()),
         dpop_jkt,
         resource,
+        client_scope: Some(requested_scope.to_string()),
     };
 
     let params_json = match serde_json::to_string(&params) {

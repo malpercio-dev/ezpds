@@ -164,6 +164,7 @@ pub(super) fn render_consent_page(
     error: Option<&str>,
     wallet: Option<&WalletConsentPath>,
     spaces: &SpaceDisplayMap,
+    client_scope: Option<&str>,
 ) -> String {
     // Monogram for the application mark — the first character of the client name.
     let app_initial = client_name
@@ -243,6 +244,7 @@ pub(super) fn render_consent_page(
         ("response_type", response_type),
         ("response_mode", response_mode.as_str()),
         ("resource", resource.unwrap_or_default()),
+        ("client_scope", client_scope.unwrap_or_default()),
     ] {
         html.push_str(&format!(
             "      <input type=\"hidden\" name=\"{}\" value=\"{}\" />\n",
@@ -941,6 +943,7 @@ mod tests {
             None,
             None,
             spaces,
+            None,
         )
     }
 
@@ -966,6 +969,7 @@ mod tests {
                 None,
                 None,
                 &SpaceDisplayMap::default(),
+                None,
             )
         };
         let html = render(Some("https://mcp.example.com/mcp"));
@@ -1106,6 +1110,7 @@ mod tests {
             None,
             None,
             &SpaceDisplayMap::new(),
+            None,
         );
         assert!(
             html.contains("name=\"response_mode\" value=\"fragment\""),
@@ -1136,6 +1141,7 @@ mod tests {
             None,
             None,
             &SpaceDisplayMap::new(),
+            None,
         );
 
         let form_open = html.find("<form").expect("consent form present");
@@ -1177,6 +1183,7 @@ mod tests {
             None,
             None,
             &SpaceDisplayMap::new(),
+            None,
         );
 
         // Isolate the identifier input so the attribute assertions can't match another element.
@@ -1227,6 +1234,7 @@ mod tests {
             None,
             Some(&wallet),
             &SpaceDisplayMap::new(),
+            None,
         );
         // Scan QR present as a self-contained inline SVG.
         assert!(html.contains("<svg"), "the scan QR SVG must render");
@@ -1274,6 +1282,7 @@ mod tests {
             None,
             Some(&wallet),
             &SpaceDisplayMap::new(),
+            None,
         );
         assert!(
             html.contains("<div class=\"match-code mono\" id=\"match-code\">42</div>"),

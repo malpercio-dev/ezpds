@@ -205,3 +205,18 @@ test('a refresh requires the DPoP nonce dance', async () => {
   );
   assert.equal(exchange.final.status, 200);
 });
+
+test('REGRESSION: the token response returns the scope as the client spelled it', async () => {
+  // A client finds out what it was granted by looking for its own scope strings in the token
+  // response. The server stores the grant in a canonical form (tokens and multi-valued
+  // parameters sorted) and used to answer in that form, so a client whose spelling differed
+  // concluded that the user had declined its scopes and abandoned a login the user had approved.
+  // The reference authorization server returns the requested strings unchanged.
+  const requested = 'transition:generic atproto';
+  const session = await login(fixture, client, metadata, { scope: requested });
+  assert.equal(session.tokenResponse.scope, requested);
+
+  const rotated = await refresh(session.key, session.refreshToken);
+  assert.equal(rotated.final.status, 200, `refresh must succeed: ${rotated.final.text}`);
+  assert.equal(rotated.final.json.scope, requested, 'a refresh must keep the same spelling');
+});
