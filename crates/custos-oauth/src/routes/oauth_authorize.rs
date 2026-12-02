@@ -2258,10 +2258,14 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let html = body_string(response).await;
         assert!(html.contains("This app connects through mcp.example.com."));
-        assert!(html.contains("repo:app.bsky.feed.post"));
-        assert!(!html.contains("identity:*"), "above the connector ceiling");
+        let offered =
+            |scope: &str| html.contains(&format!(r#"name="granted_scope" value="{scope}""#));
+        assert!(offered("repo:app.bsky.feed.post"));
+        // The page still carries the client's own scope string, to spell the token response.
+        // What it offers the user stops at the connector ceiling.
+        assert!(!offered("identity:*"), "above the connector ceiling");
         assert!(
-            !html.contains("transition:generic"),
+            !offered("transition:generic"),
             "above the connector ceiling"
         );
         assert!(html.contains(r#"name="resource" value="https://mcp.example.com/mcp""#));
