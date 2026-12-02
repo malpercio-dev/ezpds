@@ -466,7 +466,7 @@ pub async fn import_space_meta(
             .await
             .map_err(internal)?;
         if row.is_none_or(|row| row.takendown_at.is_some()) {
-            return Err(ApiError::new(ErrorCode::SpaceNotFound, "space not found"));
+            return Err(ApiError::new(ErrorCode::SpaceNotFound, "Space not found"));
         }
         crate::db::spaces::set_space_policy(&mut *tx, &space.uri, &policy)
             .await

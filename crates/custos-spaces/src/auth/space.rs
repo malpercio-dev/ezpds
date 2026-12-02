@@ -316,7 +316,7 @@ pub async fn require_space_servable(state: &CoreState, space: &SpaceRef) -> Resu
         return Ok(());
     }
     tracing::warn!(space = %space.uri, "space host: space is taken down by the operator");
-    Err(ApiError::new(ErrorCode::SpaceNotFound, "space not found"))
+    Err(ApiError::new(ErrorCode::SpaceNotFound, "Space not found"))
 }
 
 /// Refuse to act as space host for an authority that is not an active local account: the
@@ -332,7 +332,7 @@ pub async fn require_active_space_host(
     let Some(lifecycle) =
         custos_db::accounts::account_lifecycle(&state.db, &space.authority).await?
     else {
-        return Err(ApiError::new(ErrorCode::SpaceNotFound, "space not found"));
+        return Err(ApiError::new(ErrorCode::SpaceNotFound, "Space not found"));
     };
     match unavailable_repo(lifecycle, &space.authority) {
         None => Ok(()),

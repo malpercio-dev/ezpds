@@ -270,6 +270,16 @@ async fn create_get_members_update_delete_round_trip() {
     ] {
         assert_eq!(error(&state, request).await, "SpaceNotFound");
     }
+    // The whole body is the reference's, message casing included.
+    let (_, body) = send(
+        &state,
+        get(&format!("space.getSpace?space={SPACE}"), &alice),
+    )
+    .await;
+    assert_eq!(
+        body,
+        json!({ "error": "SpaceNotFound", "message": "Space not found" })
+    );
     ok(
         &state,
         post("space.deleteSpace", &alice, json!({ "space": SPACE })),

@@ -54,7 +54,7 @@ pub async fn space_delete_space(
     let row = crate::db::spaces::get_space(&state.db, &space.uri)
         .await
         .map_err(internal)?
-        .ok_or_else(|| ApiError::new(ErrorCode::SpaceNotFound, "space not found"))?;
+        .ok_or_else(|| ApiError::new(ErrorCode::SpaceNotFound, "Space not found"))?;
     if row.deleted_at.is_some() {
         return Ok((StatusCode::OK, axum::Json(serde_json::json!({}))));
     }

@@ -111,7 +111,7 @@ pub async fn authorize_space_sync(
             tracing::error!(error = %e, space = %space.uri, "failed to load space");
             ApiError::new(ErrorCode::InternalError, "internal server error")
         })?
-        .ok_or_else(|| ApiError::new(ErrorCode::SpaceNotFound, "space not found"))?;
+        .ok_or_else(|| ApiError::new(ErrorCode::SpaceNotFound, "Space not found"))?;
     // `SpaceDeleted` is answered whatever the request carries: it is how a syncer that missed
     // the deletion notice finds out, and a public space's syncer may hold no delegation token.
     if row.deleted_at.is_some() {

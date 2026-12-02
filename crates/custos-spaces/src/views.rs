@@ -108,7 +108,7 @@ pub async fn require_local_authority(
             ApiError::new(ErrorCode::InternalError, "internal server error")
         })?
         .filter(|row| row.deleted_at.is_none() && row.policy.is_some())
-        .ok_or_else(|| ApiError::new(ErrorCode::SpaceNotFound, "space not found"))
+        .ok_or_else(|| ApiError::new(ErrorCode::SpaceNotFound, "Space not found"))
 }
 
 /// Lex-JSON encoding of a byte string: `{"$bytes": "<base64>"}`, the JSON form the lexicon
@@ -268,9 +268,9 @@ where
             ApiError::new(ErrorCode::InternalError, "internal server error")
         })?
         .filter(|row| row.deleted_at.is_none())
-        .ok_or_else(|| ApiError::new(ErrorCode::SpaceNotFound, "space not found"))?;
+        .ok_or_else(|| ApiError::new(ErrorCode::SpaceNotFound, "Space not found"))?;
     let policy = row
         .space_policy()?
-        .ok_or_else(|| ApiError::new(ErrorCode::SpaceNotFound, "space not found"))?;
+        .ok_or_else(|| ApiError::new(ErrorCode::SpaceNotFound, "Space not found"))?;
     Ok((row, policy))
 }
