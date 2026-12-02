@@ -34,10 +34,10 @@ use axum::{
     extract::State,
     http::HeaderMap,
     response::{IntoResponse, Response},
-    Form,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::oauth_body::FormOrJson;
 use crate::oauth_errors::{insert_no_store_headers, OAuthTokenError};
 use custos_core::auth::agent_assertion::POLL_INTERVAL_SECS;
 use custos_core::CoreState;
@@ -204,7 +204,7 @@ async fn audit_token_exchanged(
 
 // ── Request / response types ──────────────────────────────────────────────────
 
-/// Flat form body for `POST /oauth/token` (application/x-www-form-urlencoded).
+/// Flat body of `POST /oauth/token`, form-encoded or JSON (see `oauth_body`).
 ///
 /// All fields are `Option<String>` so that the handler can provide RFC 6749-compliant
 /// error messages instead of Axum's default 422 rejection when fields are missing.
@@ -407,7 +407,7 @@ fn token_response_headers(fresh_nonce: &str) -> Result<axum::http::HeaderMap, OA
 pub async fn post_token(
     State(state): State<CoreState>,
     headers: HeaderMap,
-    Form(form): Form<TokenRequestForm>,
+    FormOrJson(form): FormOrJson<TokenRequestForm>,
 ) -> Response {
     let grant_type = match form.grant_type.as_deref() {
         Some(g) => g,
@@ -524,6 +524,23 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         let json = json_body(resp).await;
         assert_eq!(json["error"], "unsupported_grant_type");
+    }
+
+    #[tokio::test]
+    async fn json_body_reaches_grant_type_dispatch() {
+        let resp = test_app(test_state().await)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/oauth/token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"grant_type":"client_credentials"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(json_body(resp).await["error"], "unsupported_grant_type");
     }
 
     #[tokio::test]

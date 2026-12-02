@@ -269,6 +269,25 @@ test('PAR does not require state (PKCE already binds the flow)', async () => {
   assert.equal(pushed.status, 201, `PAR without state must succeed: ${pushed.text}`);
 });
 
+test('PAR accepts a JSON body', async () => {
+  // REGRESSION: the reference provider takes JSON as well as form bodies, and atcute's browser
+  // client sends only JSON. A form-only PAR answered 415 text/plain and the login never began.
+  const { challenge } = pkce();
+  const res = await fetch(metadata.pushed_authorization_request_endpoint, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT_URI,
+      response_type: 'code',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      scope: 'atproto',
+    }),
+  });
+  assert.equal(res.status, 201, `PAR with a JSON body must succeed: ${await res.text()}`);
+});
+
 test('a token request with no DPoP proof at all is refused', async () => {
   const res = await fetch(metadata.token_endpoint, {
     method: 'POST',

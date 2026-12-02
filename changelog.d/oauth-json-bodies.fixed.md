@@ -1,0 +1,1 @@
+The OAuth PAR, token, and revocation endpoints now accept `application/json` request bodies as well as form-encoded ones, matching the reference atproto server. Apps built on the atcute browser client (for example userinput.app) no longer fail to start a login with "unexpected content-type".

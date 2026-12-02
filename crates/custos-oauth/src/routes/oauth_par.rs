@@ -21,10 +21,11 @@ use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    Form, Json,
+    Json,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::oauth_body::FormOrJson;
 use crate::oauth_errors::{require, OAuthTokenError};
 use custos_core::auth::token::generate_token;
 use custos_core::CoreState;
@@ -34,7 +35,7 @@ use custos_db::oauth::{
 
 // ── Request / response types ──────────────────────────────────────────────────
 
-/// Form body for `POST /oauth/par` (application/x-www-form-urlencoded).
+/// Body of `POST /oauth/par`, form-encoded or JSON (see `oauth_body`).
 ///
 /// Accepts the same authorization request parameters as `GET /oauth/authorize`
 /// so clients can push large parameter sets before sending the user to the auth endpoint.
@@ -130,7 +131,7 @@ async fn resolve_par_dpop_jkt(
 pub async fn post_par(
     State(state): State<CoreState>,
     headers: HeaderMap,
-    Form(form): Form<PARForm>,
+    FormOrJson(form): FormOrJson<PARForm>,
 ) -> Response {
     let client_id = match require(form.client_id.as_deref(), "client_id") {
         Ok(v) => v.to_string(),
@@ -422,6 +423,60 @@ mod tests {
             "request_uri must use the OAuth PAR URN scheme"
         );
         assert_eq!(json["expires_in"].as_u64(), Some(60));
+    }
+
+    #[tokio::test]
+    async fn post_par_accepts_a_json_body() {
+        let state = test_state().await;
+        register_client(&state).await;
+
+        let body = serde_json::json!({
+            "client_id": CLIENT_ID,
+            "redirect_uri": REDIRECT_URI,
+            "code_challenge": "abc123challengevalue",
+            "code_challenge_method": "S256",
+            "state": "state-value-xyz",
+            "response_type": "code",
+            "scope": "atproto",
+        });
+        let response = test_app(state)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/oauth/par")
+                    .header("content-type", "application/json; charset=utf-8")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn post_par_refuses_an_undecodable_body_as_oauth_json() {
+        for (content_type, body) in [("text/plain", "hello"), ("application/json", "{not json")] {
+            let response = test_app(test_state().await)
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/oauth/par")
+                        .header("content-type", content_type)
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(response.headers()["content-type"], "application/json");
+            let bytes = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(json["error"], "invalid_request");
+        }
     }
 
     #[tokio::test]
