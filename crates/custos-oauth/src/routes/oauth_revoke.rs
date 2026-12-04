@@ -33,12 +33,12 @@ use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    Form,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
 
+use crate::oauth_body::FormOrJson;
 use crate::oauth_dpop::token_endpoint_dpop;
 use crate::oauth_errors::{insert_no_store_headers, require, OAuthTokenError};
 use custos_core::CoreState;
@@ -46,7 +46,7 @@ use custos_db::oauth::{
     cleanup_expired_refresh_tokens, delete_oauth_refresh_session, get_oauth_refresh_token,
 };
 
-/// Flat form body for `POST /oauth/revoke` (application/x-www-form-urlencoded, RFC 7009 §2.1).
+/// Flat body of `POST /oauth/revoke` (RFC 7009 §2.1), form-encoded or JSON (see `oauth_body`).
 ///
 /// `token` is the only required parameter. `client_id` is the public client's identifier;
 /// when present it must match the token's owning client for the revocation to take effect.
@@ -63,7 +63,7 @@ pub struct RevokeRequestForm {
 pub async fn post_revoke(
     State(state): State<CoreState>,
     headers: HeaderMap,
-    Form(form): Form<RevokeRequestForm>,
+    FormOrJson(form): FormOrJson<RevokeRequestForm>,
 ) -> Response {
     // `token` is the one required parameter (RFC 7009 §2.1).
     let token = match require(form.token.as_deref(), "token") {

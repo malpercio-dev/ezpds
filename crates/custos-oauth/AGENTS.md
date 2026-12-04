@@ -50,6 +50,7 @@ src/
 |---|---|
 | `oauth_templates.rs` | pure HTML rendering helpers |
 | `oauth_errors.rs` | shared `OAuthTokenError` — the RFC 6749 §5.2 responder used by `oauth_token/` and `oauth_revoke.rs` |
+| `oauth_body.rs` | `FormOrJson` — the body extractor for PAR, token, and revocation: form-encoded or JSON, refused in the OAuth JSON error shape |
 | `oauth_client.rs` | `resolve_client` — cached-or-fetched client metadata for the start of an authorization request, shared by `oauth_par.rs` and the plain connector request in `oauth_authorize.rs` |
 | `oauth_dpop.rs` | shared handler-free support for `oauth_token/`'s grant handlers and `oauth_revoke.rs` `token_endpoint_dpop` — the RFC 9449 multiple-header check, proof extraction, and `validate_dpop_for_token_endpoint` dispatch against the caller's own URL |
 
