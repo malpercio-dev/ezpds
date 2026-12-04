@@ -51,6 +51,9 @@ pub enum AdminAuditAction {
     SpaceTakedown,
     /// A hosted space's takedown was cleared.
     SpaceRestore,
+    /// A firehose `#sync` was emitted for an account's repo head
+    /// (`/v1/admin/accounts/{id}/resync`).
+    RepoResynced,
 }
 
 impl AdminAuditAction {
@@ -71,6 +74,7 @@ impl AdminAuditAction {
             AdminAuditAction::SigningKeyCreated => "signing_key_created",
             AdminAuditAction::SpaceTakedown => "space_takedown",
             AdminAuditAction::SpaceRestore => "space_restore",
+            AdminAuditAction::RepoResynced => "repo_resynced",
         }
     }
 
@@ -78,7 +82,7 @@ impl AdminAuditAction {
     /// route rejects it with a 400 (like the account listing's `status` filter) instead
     /// of silently returning an empty page.
     pub fn from_filter(value: &str) -> Option<Self> {
-        const ALL: [AdminAuditAction; 15] = [
+        const ALL: [AdminAuditAction; 16] = [
             AdminAuditAction::AccountTakedown,
             AdminAuditAction::AccountRestore,
             AdminAuditAction::CredentialsRevoked,
@@ -94,6 +98,7 @@ impl AdminAuditAction {
             AdminAuditAction::SigningKeyCreated,
             AdminAuditAction::SpaceTakedown,
             AdminAuditAction::SpaceRestore,
+            AdminAuditAction::RepoResynced,
         ];
         ALL.into_iter().find(|action| action.as_str() == value)
     }

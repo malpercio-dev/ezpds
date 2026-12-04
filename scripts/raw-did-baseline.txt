@@ -17,7 +17,6 @@ crates/custos-spaces/src/routes/admin_spaces.rs 1
 crates/custos-spaces/src/routes/space_list_records.rs 1
 crates/custos-spaces/src/views.rs 3
 crates/pds/src/routes/account_usage.rs 1
-crates/pds/src/routes/activate_account.rs 1
 crates/pds/src/routes/admin_account_repair.rs 2
 crates/pds/src/routes/admin_list_accounts.rs 2
 crates/pds/src/routes/admin_recovery_releases.rs 1

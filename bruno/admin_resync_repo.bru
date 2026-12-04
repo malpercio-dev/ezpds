@@ -1,0 +1,43 @@
+meta {
+  name: Admin Resync Account Repo
+  type: http
+  seq: 181
+}
+
+post {
+  url: {{baseUrl}}/v1/admin/accounts/{{did}}/resync
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+docs {
+  # POST /v1/admin/accounts/:id/resync
+
+  Emits one firehose `#sync` event asserting the account's current repo head, so relays
+  and AppViews re-anchor to it and drop anything they indexed that the repo never had.
+  The repo and the account do not change. The event and its `admin_audit_events` row
+  (`repo_resynced`) commit together.
+
+  Admin-authed: the master token (shown here) **or** an active companion-app device's
+  signed request.
+
+  Path:
+  - `:id` — the account DID.
+
+  Response:
+  - `did` — the account DID.
+  - `rev` — the revision of the head the `#sync` asserts.
+  - `seq` — the firehose sequence number of the emitted `#sync`.
+
+  Not idempotent: every accepted call appends one `#sync` and one audit row.
+
+  Refusals (nothing is emitted, no audit row is written):
+  - 404 — unknown DID.
+  - 409 — the account is deactivated, suspended, or taken down. A head assertion would
+    contradict the status consumers hold. Activation emits its own `#sync`.
+  - 409 — the account has no repo, or its head commit block cannot be read.
+}

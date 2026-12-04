@@ -30,7 +30,7 @@ docs {
   Actions covered: `account_takedown`, `account_restore`, `credentials_revoked`,
   `claim_codes_minted`, `claim_code_revoked`, `pairing_code_minted`,
   `device_registered`, `device_revoked`, `transfer_cancelled`, `request_crawl`,
-  `email_updated`, `reset_token_issued`, `signing_key_created`. Only real state
+  `email_updated`, `reset_token_issued`, `signing_key_created`, `repo_resynced`. Only real state
   transitions are recorded — an idempotent repeat (re-revoking a revoked device)
   returns 200 but writes no event. Admin-authed: the master token (shown here) **or**
   an active device's signed request (the `X-Admin-*` envelope; the signature covers the

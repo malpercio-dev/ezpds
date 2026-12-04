@@ -17,6 +17,7 @@ use crate::routes::admin_health::admin_health;
 use crate::routes::admin_list_accounts::list_accounts;
 use crate::routes::admin_notifications::{get_admin_sender_keys, register_admin_notifications};
 use crate::routes::admin_recovery_releases::admin_recovery_releases;
+use crate::routes::admin_resync_repo::resync_account_repo;
 use crate::routes::admin_revoke_credentials::revoke_account_credentials;
 use crate::routes::admin_transfers::{cancel_admin_transfer, list_admin_transfers};
 use crate::routes::admin_waitlist::admin_waitlist;
@@ -388,6 +389,7 @@ pub fn app(state: AppState) -> Router {
             "/v1/admin/accounts/{id}/reset-token",
             post(issue_reset_token),
         )
+        .route("/v1/admin/accounts/{id}/resync", post(resync_account_repo))
         .route("/v1/admin/audit", get(list_admin_audit))
         .route("/v1/admin/health", get(admin_health))
         .route("/v1/admin/recovery-releases", get(admin_recovery_releases))

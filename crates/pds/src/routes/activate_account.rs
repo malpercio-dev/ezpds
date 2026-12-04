@@ -16,11 +16,8 @@ use crate::app::AppState;
 use custos_core::auth::extractors::AuthenticatedUser;
 use custos_core::auth::jwt::AuthScope;
 use custos_core::auth::oauth_scopes;
-use custos_core::firehose::SyncInput;
 use custos_core::no_input::NoInputBody;
 use custos_db::accounts::{activate_account, AccountStateChange};
-use custos_db::blocks::SqliteBlockStore;
-use repo_engine::Cid;
 
 /// POST /xrpc/com.atproto.server.activateAccount
 ///
@@ -60,7 +57,7 @@ pub async fn activate_account_handler(
     // read while the transaction holds the connection. It is best-effort — an account with no repo,
     // no stored rev, or an unreadable commit block emits the `#account` frame alone. Activation
     // never moves the repo root, so reading the head here (outside the transaction) is stable.
-    let sync = build_activation_sync(&state, &user.did).await;
+    let sync = crate::repo_rev::build_head_sync(&state, &user.did).await;
 
     // Open a transaction so the status transition and its firehose `#account` (and chained `#sync`)
     // events commit atomically — a durable status change must never end up without a corresponding
@@ -183,31 +180,6 @@ async fn require_kem_key_published_for_activation(
     let document =
         custos_core::identity::resolution::resolve_did_document_force_refresh(state, did).await?;
     custos_core::kem::check_activation_document(did, &document, &held)
-}
-
-/// Assemble the Sync v1.1 `#sync` input for an account being reactivated: a CARv1 (root = the
-/// repo head) carrying just the signed commit block, plus the commit's `rev`. Best-effort — returns
-/// `None` (so the caller emits `#account` alone) when the account has no repo, no stored `rev`, an
-/// unparseable head CID, or a commit block that can't be read. Must be called *before* the caller
-/// opens its transaction: it reads the block store, which needs the pool's sole connection.
-async fn build_activation_sync(state: &AppState, did: &str) -> Option<SyncInput> {
-    let status = custos_db::accounts::get_repo_status(&state.db, did)
-        .await
-        .ok()??;
-    let head = status.head?;
-    let rev = status.rev?;
-    let root = Cid::try_from(head.as_str()).ok()?;
-    let mut store = SqliteBlockStore::new(state.db.clone(), did.to_string());
-    // A single-root CAR containing only the commit block — everything a relay needs to anchor to
-    // this head, and comfortably under the lexicon's 10 KB `#sync.blocks` cap.
-    let blocks = repo_engine::build_car_from_cids(&mut store, root, vec![root])
-        .await
-        .ok()?;
-    Some(SyncInput {
-        did: did.to_string(),
-        rev,
-        blocks,
-    })
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
