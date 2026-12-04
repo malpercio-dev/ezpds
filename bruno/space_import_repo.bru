@@ -32,8 +32,10 @@ docs {
   deactivated, as for com.atproto.repo.importRepo, and the token needs a grant over the whole
   space (read, plus create/update/delete on every collection).
 
-  The repo becomes exactly the archive's records, under a fresh rev with an empty oplog, and no
-  write notification fires. Blobs are not carried: list them on the source with
+  The repo becomes the archive's records, under a fresh rev with an empty oplog, and no
+  write notification fires. The archive's com.atproto.space.policy and
+  com.atproto.memberspace.member records are left out. In the authority's own repo they are
+  published again from the configuration space.importSpaceMeta stored, as a second rev. Blobs are not carried: list them on the source with
   space.listBlobs and upload them. If the account is the space's authority, import the space
   first with space.importSpaceMeta.
 

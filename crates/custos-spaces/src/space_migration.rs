@@ -21,9 +21,11 @@
 //! write notification fires. The first write after activation tells the authority, and a syncer
 //! holding a `since` from the old host heals with `getRepo`. `importSpaceMeta` creates the space,
 //! or replaces the configuration of one this host already answers for, and replaces its member
-//! list and writer set. It publishes nothing, because the published policy and member records
-//! arrive with the authority's own repo. The writer export leaves removed writers out, as the
-//! reference does, so every imported writer arrives present.
+//! list and writer set. It publishes nothing: the authority's own repo arrives afterwards with
+//! `importRepo`, which leaves the archive's policy and member records out of any repo and, in the
+//! authority's own, publishes them again from the configuration set here, as a second rev in the
+//! import's transaction. The writer export leaves removed writers out, as the reference does, so
+//! every imported writer arrives present.
 //!
 //! Deliberate divergences from the reference:
 //!
@@ -437,7 +439,8 @@ fn parse_writer(did: &str, value: &Ipld) -> Option<MetaWriterRow> {
 
 /// Land a meta archive for `caller`, who must be the archive space's authority on a deactivated
 /// account: create the space (or replace the policy of the one this host already answers for),
-/// then replace its member list and writer set, in one transaction. Publishes nothing.
+/// then replace its member list and writer set, in one transaction. Publishes nothing: the
+/// authority's `importRepo` does.
 pub async fn import_space_meta(
     state: &CoreState,
     caller: &Did,

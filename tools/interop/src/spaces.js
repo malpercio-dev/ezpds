@@ -513,7 +513,7 @@ export async function spacesInterop({ authority: authorityName, member: memberNa
         token: migrating.accessJwt,
         body: { space, repo: migrating.did, collection: COLLECTION, record: { $type: COLLECTION, text: 'moves with the space' } },
       });
-      return migrateSpace({ authority: migrating, from: authorityHost, to: memberHost, space });
+      return migrateSpace({ authority: migrating, from: authorityHost, to: memberHost, space, member: member.did });
     });
   } finally {
     syncer.close();
@@ -535,8 +535,12 @@ function label(host) {
  * destination must answer the same commit digest. The account stays deactivated there and the
  * DID is not repointed: neither is needed for the space data to move, and both are covered by
  * the account-migration checks.
+ *
+ * `member`'s access changes on the source between the two exports and back afterwards, so the
+ * repo archive's member record disagrees with the meta archive. The digests then match only if
+ * the destination published the record from the imported configuration, not from the archive.
  */
-async function migrateSpace({ authority, from, to, space }) {
+async function migrateSpace({ authority, from, to, space, member }) {
   const dest = await xrpc(to, 'com.atproto.server.describeServer');
   const { token: serviceAuth } = await xrpc(from, 'com.atproto.server.getServiceAuth', {
     token: authority.accessJwt,
@@ -556,7 +560,15 @@ async function migrateSpace({ authority, from, to, space }) {
   const meta = await call(from, 'com.atproto.space.exportSpaceMeta', { token: authority.accessJwt, params: { space }, bytes: true });
   await call(to, 'com.atproto.space.importSpaceMeta', { token: migrated.accessJwt, body: meta.body, contentType: STAR });
 
+  const putMember = (write) =>
+    xrpc(from, 'com.atproto.memberspace.putMembers', {
+      method: 'POST',
+      token: authority.accessJwt,
+      body: { space, members: [{ did: member, read: true, write }] },
+    });
+  await putMember(true);
   const repo = await call(from, 'com.atproto.space.getRepo', { token: authority.accessJwt, params: q, bytes: true });
+  await putMember(false);
   await call(to, 'com.atproto.space.importRepo', { token: migrated.accessJwt, body: repo.body, contentType: STAR });
 
   const before = await xrpc(from, 'com.atproto.space.getLatestCommit', { token: authority.accessJwt, params: q });

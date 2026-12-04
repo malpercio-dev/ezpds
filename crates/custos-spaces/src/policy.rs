@@ -296,6 +296,15 @@ pub async fn member_list_ops(
     if current.members_published() == next.members_published() {
         return Ok(Vec::new());
     }
+    all_member_ops(tx, space, next).await
+}
+
+/// Publish or withdraw every member's record to match `policy`.
+async fn all_member_ops(
+    tx: &mut sqlx::Transaction<'_, Sqlite>,
+    space: &SpaceRef,
+    policy: &SpacePolicy,
+) -> Result<Vec<SpaceWriteOp>, ApiError> {
     let members = crate::db::spaces::all_members(&mut **tx, &space.uri)
         .await
         .map_err(db_error)?;
@@ -305,8 +314,20 @@ pub async fn member_list_ops(
             read: member.can_read,
             write: member.can_write,
         };
-        ops.extend(member_record_ops(tx, space, next, &member.member_did, Some(access)).await?);
+        ops.extend(member_record_ops(tx, space, policy, &member.member_did, Some(access)).await?);
     }
+    Ok(ops)
+}
+
+/// Everything the space's stored configuration publishes, against what the authority's repo
+/// holds on `tx`: the migration import's publish, once it has replaced that repo.
+pub(crate) async fn published_ops(
+    tx: &mut sqlx::Transaction<'_, Sqlite>,
+    space: &SpaceRef,
+) -> Result<Vec<SpaceWriteOp>, ApiError> {
+    let (_, policy) = crate::views::load_active_space(&mut **tx, space).await?;
+    let mut ops = policy_record_ops(tx, space, &policy).await?;
+    ops.extend(all_member_ops(tx, space, &policy).await?);
     Ok(ops)
 }
 

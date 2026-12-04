@@ -30,8 +30,8 @@ docs {
   Import a space from the archive com.atproto.space.exportSpaceMeta produced on the old host,
   before the authority's own repo follows with space.importRepo. Creates the space (or
   replaces the policy of one this host already holds), then replaces its member list and
-  writer set. Publishes nothing: the published policy and member records arrive with the
-  authority's repo. The account must be deactivated and be the space's authority, with
+  writer set. Publishes nothing: space.importRepo publishes the policy and member records
+  into the authority's repo from what is set here. The account must be deactivated and be the space's authority, with
   manage=create and manage=update grants.
 
   Errors: 400 InvalidSpaceMeta (malformed, an invalid policy, or policy state the policy does

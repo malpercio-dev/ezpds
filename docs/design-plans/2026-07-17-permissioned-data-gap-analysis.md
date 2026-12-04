@@ -653,7 +653,8 @@ byte-identical, so no golden vector moved.
    the archive's copies were taken as they are, which is what Custos does
    (`space_migration`). A repo exported by one behaviour and imported by the
    other still lands, but the published records can differ from the
-   configuration until the next policy write.
+   configuration until the next policy write. Closed after the pin move: Custos
+   now republishes too (item 1 of the pin-move entry below).
 6. **Past the pin: `submitPlcOperation` KEM rules and error name.** `main`
    names the refusal `IncorrectKemKey` and, while a host's own migration of
    existing accounts is incomplete, tolerates an operation that omits the key
@@ -699,12 +700,19 @@ Items 5–7 of the entry above were checked at `aff3451`. All three are
 present at the pin, so they are now differences from the target, not
 past-pin deltas. Read from the reference source at `fd0f815`:
 
-1. **`importRepo` republishes policy and member records (open gap).**
-   `importRepo` filters `com.atproto.space.policy` and
-   `com.atproto.memberspace.member` records out of the archive. When the
-   repo is the authority's own, it then writes them again from the active
-   policy that `importSpaceMeta` set, in the same transaction. Custos takes
-   the archive's copies (`space_migration`).
+1. **`importRepo` republishes policy and member records (closed, Linear
+   MM-779).** `importRepo` filters `com.atproto.space.policy` and
+   `com.atproto.memberspace.member` records out of the archive, in any
+   repo. When the repo is the authority's own, it then writes them again
+   from the active policy that `importSpaceMeta` set, in the same
+   transaction. The republish is an ordinary commit after the import: a
+   second rev, with its ops in the oplog the import had cleared. It moves
+   no writer-set entry and sends no notification. Custos's import now does
+   the same (`space_record_write::import_space_repo`), through the
+   builders an ordinary policy write uses. The archive is still verified
+   whole against its own commit before anything is left out, on both. So
+   the imported head's `data` equals the archive's only when the archive's
+   published records already matched the imported configuration.
 2. **`submitPlcOperation` KEM rules (partial gap).** The reference has a
    host setting, `PDS_SPACES_MIGRATION` (`enabled` by default, `disabled`,
    or `complete`). It says whether the host has published a KEM key for
@@ -1206,10 +1214,10 @@ code: the new host's oplog simply starts empty, and a syncer reconnecting with
 a `since` from the old host folds to a set hash the new head does not match —
 already the signal to heal with a full `getRepo`.
 
-**Open gap at the pin (2026-12-04):** the reference's `importRepo` leaves the
-archive's policy and member records out and republishes them, in the
-authority's own repo, from what `importSpaceMeta` set. Custos still takes
-them from the archive, as the reference did at the previous pin `355b733` (§0).
+At the pin (2026-12-04) the reference's `importRepo` leaves the archive's
+policy and member records out and republishes them, in the authority's own
+repo, from what `importSpaceMeta` set. Custos's import does the same (§0); at
+the previous pin `355b733` both took them from the archive.
 
 ### W8. Ops, tooling, product surface (follow-on)
 Rate limiting keyed by space credential; metrics; admin-companion moderation

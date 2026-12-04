@@ -134,8 +134,8 @@ pub struct SpaceCommitOutcome {
 ///
 /// The published policy and member collections (`crate::policy::PUBLISHED_COLLECTIONS`) are
 /// refused here in any repo: only the policy module writes them, through
-/// [`apply_space_writes_in_tx`], from the space's configuration. [`import_space_repo`] accepts
-/// them as they arrive, as the reference's import does.
+/// [`apply_space_writes_in_tx`], from the space's configuration. [`import_space_repo`] leaves an
+/// archive's out and publishes them again the same way.
 pub async fn apply_space_writes(
     state: &CoreState,
     space: &SpaceRef,
@@ -371,13 +371,51 @@ async fn commit_ops(
     ops: &[SpaceWriteOp],
     managed: Option<&ManagedVerdict>,
 ) -> Result<PendingSpaceCommit, ApiError> {
-    let space_uri = space.uri.as_str();
-
     // A deactivated, suspended, or taken-down account is read-only, exactly as on the public
     // write path.
     require_writable_account(tx, did).await?;
 
     admit_space(tx, space, did).await?;
+
+    let folded = fold_ops(tx, space, did, ops).await?;
+
+    // Charge the commit against the account's write budget (same costs as the
+    // public path, keyed by the already-authenticated DID).
+    state
+        .rate_limiter
+        .check_write_points(did, folded.write_cost)
+        .inspect_err(|_| {
+            state.metrics.rate_limit_rejections.add(
+                1,
+                &[custos_core::metrics::label(
+                    custos_core::metrics::names::LABEL_LIMITER,
+                    "account_writes",
+                )],
+            );
+        })?;
+
+    finish_commit(tx, space, did, folded, managed).await
+}
+
+/// A batch of ops folded into a repo: the head it advanced to, and what each op did.
+struct FoldedOps {
+    rev: String,
+    hash: [u8; 32],
+    results: Vec<SpaceWriteResult>,
+    write_cost: u64,
+}
+
+/// Fold `ops` into `did`'s repo on `tx` as one new rev: the rev compare-and-swap, the record
+/// rows, the LtHash state, and the oplog. The guards around a commit (account lifecycle, space
+/// admission, write budget, writer set) are the caller's: [`commit_ops`] takes all of them, and
+/// [`import_space_repo`] takes its own.
+async fn fold_ops(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    space: &SpaceRef,
+    did: &str,
+    ops: &[SpaceWriteOp],
+) -> Result<FoldedOps, ApiError> {
+    let space_uri = space.uri.as_str();
 
     // Load the repo head, or start a fresh one on first write.
     let existing_repo = crate::db::space_repos::get_repo(&mut **tx, space_uri, did)
@@ -574,64 +612,65 @@ async fn commit_ops(
         }
     }
 
-    // Charge the commit against the account's write budget (same costs as the
-    // public path, keyed by the already-authenticated DID).
-    state
-        .rate_limiter
-        .check_write_points(did, write_cost)
-        .inspect_err(|_| {
-            state.metrics.rate_limit_rejections.add(
-                1,
-                &[custos_core::metrics::label(
-                    custos_core::metrics::names::LABEL_LIMITER,
-                    "account_writes",
-                )],
-            );
-        })?;
-
     // A commit that removes the last record leaves an empty repo, not a missing one: the head
     // stays at the empty-set digest, its rev keeps advancing, and reads answer as for any empty
     // repo. Nothing collects it.
-    finish_commit(tx, space, did, new_rev, &lthash, results, managed).await
+    let hash = store_head_state(tx, space, did, &new_rev, &lthash).await?;
+    Ok(FoldedOps {
+        rev: new_rev,
+        hash,
+        results,
+        write_cost,
+    })
 }
 
-/// Store the folded LtHash state on the head the commit already advanced to `new_rev`, and,
-/// when the write policy admits the writer, record the commit in the writer set, inside the commit's transaction.
-async fn finish_commit(
+/// Store the folded LtHash state on the head a commit already advanced to `rev`, and return its
+/// digest.
+async fn store_head_state(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     space: &SpaceRef,
     did: &str,
-    new_rev: String,
+    rev: &str,
     lthash: &LtHash,
-    results: Vec<SpaceWriteResult>,
-    managed: Option<&ManagedVerdict>,
-) -> Result<PendingSpaceCommit, ApiError> {
+) -> Result<[u8; 32], ApiError> {
     let space_uri = space.uri.as_str();
     // The rev was already advanced (and CAS-guarded) before the fold; inside the same
     // transaction this update trivially matches its own rev.
-    let finalized = crate::db::space_repos::advance_repo_rev(
-        &mut **tx,
-        space_uri,
-        did,
-        &new_rev,
-        &lthash.state(),
-        &new_rev,
-    )
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, space = %space_uri, did = %did, "failed to store space repo state");
-        internal_error()
-    })?;
+    let finalized =
+        crate::db::space_repos::advance_repo_rev(&mut **tx, space_uri, did, rev, &lthash.state(), rev)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, space = %space_uri, did = %did, "failed to store space repo state");
+                internal_error()
+            })?;
     if !finalized {
         tracing::error!(space = %space_uri, did = %did, "space repo head vanished mid-transaction");
         return Err(internal_error());
     }
+    Ok(lthash.digest())
+}
+
+/// When the write policy admits the writer, record the commit `folded` in the writer set,
+/// inside the commit's transaction.
+async fn finish_commit(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    space: &SpaceRef,
+    did: &str,
+    folded: FoldedOps,
+    managed: Option<&ManagedVerdict>,
+) -> Result<PendingSpaceCommit, ApiError> {
+    let space_uri = space.uri.as_str();
+    let FoldedOps {
+        rev: new_rev,
+        hash,
+        results,
+        ..
+    } = folded;
 
     // The writer set `listWriters` answers, kept durable with the commit rather than derived
     // afterwards: for a space this host is the authority for, our own account's write is one of
     // the facts the authority reports. Recorded only when the write policy, read on this
     // transaction, admits the writer ([`writer_set_entry`]).
-    let hash = lthash.digest();
     let update = match writer_set_entry(tx, space, did, managed).await? {
         WriterSetEntry::Join => Some(
             crate::db::space_notify::upsert_writer(tx, space_uri, did, &new_rev, &hash)
@@ -762,16 +801,14 @@ pub async fn clear_space_records(
             );
         })?;
 
-    let pending = finish_commit(
-        &mut tx,
-        space,
-        did,
-        new_rev,
-        &lthash,
-        Vec::new(),
-        managed.as_ref(),
-    )
-    .await?;
+    let hash = store_head_state(&mut tx, space, did, &new_rev, &lthash).await?;
+    let cleared = FoldedOps {
+        rev: new_rev,
+        hash,
+        results: Vec::new(),
+        write_cost: 0,
+    };
+    let pending = finish_commit(&mut tx, space, did, cleared, managed.as_ref()).await?;
     tx.commit().await.map_err(db_error)?;
     Ok(Some(pending.announce(state)))
 }
@@ -811,6 +848,12 @@ async fn require_writable_account(
 /// records are the account's own, arriving in one bulk transfer. An archive with no records
 /// leaves an empty repo, as the reference's import does.
 ///
+/// The archive's records in `crate::policy::PUBLISHED_COLLECTIONS` are left out, in any repo:
+/// only this host writes them. In the authority's own repo they are then published again from
+/// the configuration `importSpaceMeta` stored, as a second rev in the same transaction whose ops
+/// are the oplog's only entries. So the head's set hash equals the archive's `data` only when the
+/// archive's published records already matched that configuration.
+///
 /// The space is admitted as any commit's is, so the authority's own space has to be imported
 /// with `importSpaceMeta` first (`SpaceNotFound` otherwise).
 pub(crate) async fn import_space_repo(
@@ -842,10 +885,21 @@ pub(crate) async fn import_space_repo(
     crate::db::space_repos::delete_repo(&mut tx, space_uri, did)
         .await
         .map_err(db_error)?;
-    crate::db::space_repos::insert_repo(&mut *tx, space_uri, did, &rev, &archive.lthash.state())
+    let (published, kept): (Vec<_>, Vec<_>) = archive.records.iter().partition(|record| {
+        crate::policy::PUBLISHED_COLLECTIONS.contains(&record.collection.as_str())
+    });
+    let mut lthash = archive.lthash.clone();
+    for record in published {
+        lthash.remove(&format_set_hash_element(
+            &record.collection,
+            &record.rkey,
+            &record.cid,
+        ));
+    }
+    crate::db::space_repos::insert_repo(&mut *tx, space_uri, did, &rev, &lthash.state())
         .await
         .map_err(db_error)?;
-    for record in &archive.records {
+    for record in kept {
         crate::db::space_repos::upsert_record(
             &mut *tx,
             space_uri,
@@ -858,6 +912,14 @@ pub(crate) async fn import_space_repo(
         )
         .await
         .map_err(db_error)?;
+    }
+    let mut rev = rev;
+    if space.authority == did.as_str() {
+        let ops = crate::policy::published_ops(&mut tx, space).await?;
+        if !ops.is_empty() {
+            validate_ops(&ops)?;
+            rev = fold_ops(&mut tx, space, did, &ops).await?.rev;
+        }
     }
     tx.commit().await.map_err(db_error)?;
     Ok(rev)
