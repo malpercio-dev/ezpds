@@ -923,10 +923,10 @@ async fn admit_space(
         .as_ref()
         .is_none_or(|row| own_space && row.policy.is_none())
     {
-        return Err(ApiError::new(ErrorCode::SpaceNotFound, "space not found"));
+        return Err(ApiError::new(ErrorCode::SpaceNotFound, "Space not found"));
     }
     if row.is_some_and(|row| row.takendown_at.is_some()) {
-        return Err(ApiError::new(ErrorCode::SpaceNotFound, "space not found"));
+        return Err(ApiError::new(ErrorCode::SpaceNotFound, "Space not found"));
     }
     Ok(())
 }
