@@ -1,13 +1,13 @@
 # Atproto Spaces (proposal 0016, née Permissioned Data) — Custos Gap Analysis
 
-**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27 (weekly watch)
+**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27, 2026-12-04 (weekly watch)
 **Status:** Research / gap analysis — updated for the alpha; implementation green-lit for Phase 0
 **Sources:**
-- [0016 proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) (canonical; kept in sync with the reference implementation as of the alpha; last diffed against commit `1831b5d`)
+- [0016 proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) (canonical; kept in sync with the reference implementation as of the alpha; last diffed against commit `9624615`, the beta text)
 - [The Atproto Spaces Alpha is Live](https://atproto.com/blog/atproto-spaces-alpha) (2026-08-20 announcement)
-- Reference implementation: `permissioned-data` branch of bluesky-social/atproto — lexicons under `lexicons/com/atproto/{space,memberspace,managedspace,personalspace}/`, protocol library in `packages/space/` (LtHash, deniable commits, DPoP, sync — **with golden test vectors**)
+- Reference implementation: `permissioned-data` branch of bluesky-social/atproto (frozen at the pin `355b733`; merged to `main` on 2026-11-30 as atproto pull request 6031, where upstream work now continues — see the 2026-12-04 entry in §0) — lexicons under `lexicons/com/atproto/{space,memberspace,managedspace,personalspace}/`, protocol library in `packages/space/` (LtHash, deniable commits, DPoP, sync — **with golden test vectors**)
 - [Permissioned Data Diary 7: Off the Record](https://dholms.leaflet.pub/3mqtqvjidqs2p) (2026-07-17 — repo structure, signing, sync rationale); earlier diaries: [Diary 2: Buckets](https://dholms.leaflet.pub/3mfrsbcn2gk2a), [Diary 4: The Big Picture](https://dholms.leaflet.pub/3mhj6bcqats2o)
-- [Community forum discussion](https://discourse.atprotocol.community/t/permissioned-data-proposal-discussion/946)
+- [Community forum discussion](https://discourse.atprotocol.community/t/permissioned-data-proposal-discussion/946) (the proposal now points at the [private data working group](https://discourse.atmosphere.community/c/wg/privatedatawg/16) instead)
 
 > **Alpha status (2026-08-20).** The protocol is now named **Atproto Spaces**
 > and the alpha is officially open: a hosted sandbox PDS, a tagged Docker image
@@ -20,6 +20,12 @@
 > current with the reference implementation. Ecosystem implementations exist
 > (ZDS/Zig, atproto-crates/Rust, rsky/Blacksky, HappyView), so interop targets
 > are real.
+
+> **Beta status (2026-12-01).** The proposal now describes the **beta release**:
+> "intended for production use but has seen limited deployment", with changes
+> aimed to stay backwards compatible. The reference implementation is on
+> atproto `main` and published as `@atproto/pds@0.6.0` and
+> `@atproto/space@0.1.0`. The alpha paragraph above is history.
 
 ## 0. Spec deltas since the 2026-07-17 analysis
 
@@ -573,6 +579,93 @@ in fixtures only (no pinned MAC or digest output moved).
    `InvalidToken` ("Bad token scope"). Custos's `importRepo` already requires
    a grant over the whole space.
 
+### 2026-12-04 weekly watch (proposals repo, commits `1831b5d`…`9624615`) — beta text; reference merged to atproto `main`
+
+Two proposal changes: PR #149 (legacy auth guidance, merged 2026-11-30) and
+PR #147 (the beta release text, merged 2026-12-01). Neither changes a wire
+format, a lexicon, or a golden vector. Most of the text now states behaviour
+the reference already had at the pin `355b733`; items 2–4 say which.
+
+Upstream also moved the code. The `permissioned-data` branch has not advanced
+past `355b733` and is no longer where work happens: Spaces was squashed onto
+atproto `main` on 2026-11-30 as atproto pull request 6031 (`209184e`), with
+the existing-account migration from atproto pull request 5981 underneath it,
+and published as `@atproto/pds@0.6.0` and `@atproto/space@0.1.0`. The pin is
+unchanged. Items 5–7 are what `main` (checked at `aff3451`) does that the pin
+does not; each is for the maintainer to triage, not adopted here.
+
+Checked at `main` against the pin: the space lexicon set is unchanged (30
+`space`, 6 `memberspace`, 2 `managedspace`, 1 `personalspace`); the only
+lexicon diff is a `description` added to the `data` bytes field in
+`space/defs.json` and `space/notifyRepoUpdate.json`; `packages/space/src` is
+byte-identical, so no golden vector moved.
+
+1. **Beta, not alpha.** The proposal's disclaimer is now "intended for
+   production use but has seen limited deployment", with changes aimed to
+   stay backwards compatible. Discussion moved to the private data working
+   group forum.
+2. **Legacy sessions (PR #149).** A PDS may accept a full-account-password
+   legacy session on space methods and should not accept an app-password
+   session. The allowance keeps account migration (including a taken-down
+   account's) and repair CLIs working, and is expected to be deprecated.
+   Custos already behaves this way: `auth::space::authenticate_space_caller`
+   admits a full session or an OAuth grant and refuses app passwords. The gap
+   the 2026-11-27 entry recorded (item 4) is closed.
+3. **Auth wording now matches the pin.** `importRepo` takes `read` plus
+   `create`/`update`/`delete` with `collection=*` (it replaces the whole
+   repo; the "rejected as a whole" per-record rule is gone). `listSpaces`
+   takes `read_self`, and the grant must cover the `spaceType`/`spaceDid`
+   filter, so an unfiltered listing needs `space:*?authority=*`. Service-auth
+   audiences are spelled out: `notifyRepoUpdate` is from the writer's DID to
+   the space authority's DID; `notifyCredentialsRevoked` is addressed to the
+   DID of an account whose repo the receiving host serves; `checkAccess` is
+   addressed to the `managingApp`, and passes `repo` and `clientId` only when
+   the authority has them. Custos matches all of these already
+   (`space_import_repo`, `space_list_spaces`, `space_notify_credentials_revoked`).
+4. **Small normative additions.**
+   - A space type declaration's `title` is at most 64 characters (the
+     reference's lexicon-document schema already enforced it at the pin).
+     Custos does not check the length.
+   - Consent: an authority whose handle does not bidirectionally verify
+     "should be shown as unverified (e.g. `handle.invalid`), with the DID
+     available to inspect". The previous text said to show the DID itself,
+     which is what Custos does (`scope_display` falls back to the DID).
+   - Migration: the new host reserves the KEM key with
+     `com.atproto.server.reserveKemKey` and returns it from
+     `getRecommendedDidCredentials` as `verificationMethods.atproto_kem`
+     (Custos does both), and "a PDS should refuse a PLC operation that would
+     drop or replace the KEM key it holds". **Custos gap:**
+     `submitPlcOperation` checks the signer and `prev` only. The reference at
+     the pin already refuses a mismatched or missing key (`Incorrect KEM
+     key`).
+   - Space deletion: the authority "deletes its own repo in the space, along
+     with all of its records" (it said only the records). Custos's
+     `deleteSpace` already deletes the repo.
+5. **Past the pin: `importRepo` republishes policy and member records.** On
+   `main`, `importRepo` drops the archive's `com.atproto.space.policy` and
+   `com.atproto.memberspace.member` records and, in the authority's own repo,
+   writes them again from the configuration `importSpaceMeta` set. At the pin
+   the archive's copies were taken as they are, which is what Custos does
+   (`space_migration`). A repo exported by one behaviour and imported by the
+   other still lands, but the published records can differ from the
+   configuration until the next policy write.
+6. **Past the pin: `submitPlcOperation` KEM rules and error name.** `main`
+   names the refusal `IncorrectKemKey` and, while a host's own migration of
+   existing accounts is incomplete, tolerates an operation that omits the key
+   unless that would remove the one currently published. `createAccount`
+   likewise refuses a genesis operation naming a KEM key the host did not
+   reserve (`IncorrectKemKey`).
+7. **Past the pin: reference-PDS behaviour with little or no wire effect.**
+   `describeServer` no longer returns `spacesAlpha: true` (Custos never
+   emitted or read it). No `notifySpaceUpdate` is delivered while the
+   authority is taken down or deactivated; syncers catch up from the
+   `prevSpaceRev` gap (Custos already pauses delivery,
+   `space_notify_retry`). `notifyCredentialsRevoked` is rate limited per
+   sender (1500/hour, 10000/day). The `alpha-migrations/` prompts were
+   removed from the tree. The existing-account migration machinery
+   (`spaces-migration/`, internal `…SpacesMigration` endpoints) is
+   reference-PDS internals.
+
 ## 1. What the proposal specifies
 
 A second data protocol beside public broadcast, for data with an access
@@ -683,9 +776,16 @@ format, sync mechanism, addressing, and resolution path.
   type carrying the same params incl. `manage` (no wildcard `spaceType` inside
   sets).
   Consent screens must render the declaration's `title` (falling back to the
-  NSID when it has none) and the authority's
-  bidirectionally-verified handle; wildcard authority+type demands a prominent
-  warning.
+  NSID when it has none; at most 64 characters) and the authority's
+  bidirectionally-verified handle, or an explicit unverified marker (e.g.
+  `handle.invalid`) with the DID available to inspect when none verifies
+  (2026-12-04; it was the bare DID before); wildcard authority+type demands a
+  prominent warning.
+- **Legacy sessions (2026-12-04).** A PDS may accept a legacy session created
+  with the full account password on space methods and should not accept an
+  app-password session. The allowance exists for account migration (including
+  a taken-down account's) and repair tooling, and is expected to be
+  deprecated; apps should not rely on it.
 
 ### Sync (no relay, pull-based)
 
@@ -786,7 +886,12 @@ Migration must enumerate **all** of an account's space repos (via
 `listSpaces`) + blobs (via `listBlobs`), move each authority space's meta
 archive (`exportSpaceMeta`/`importSpaceMeta`, before the repo) and each repo
 (`getRepo`/`importRepo`), and publish a fresh `#atproto_kem` key on the new
-host. Takedown/deactivation of a member answers `RepoTakendown`/
+host. The new host reserves that key with `com.atproto.server.reserveKemKey`
+and returns it from `getRecommendedDidCredentials` as
+`verificationMethods.atproto_kem`, and a PDS should refuse a PLC operation
+that would drop or replace the KEM key it holds (2026-12-04). An import
+replaces the account's whole repo in the space, so it takes `read` plus
+`create`/`update`/`delete` with `collection=*`. Takedown/deactivation of a member answers `RepoTakendown`/
 `RepoDeactivated` but must still allow export; of an authority, suspends its
 spaces. Deactivation/deletion/takedown
 propagate exactly as for public data. Syncers of permissioned-only data still
@@ -915,7 +1020,10 @@ rides `subscribeRepos`.
   the DPoP validator or replay store.
 - Consent screen: render space-type `title` (NSID fallback), authority handle
   (bidirectionally verified), wildcard warnings, in the `/oauth/authorize`
-  templates.
+  templates. **Open (2026-12-04):** an authority whose handle does not verify
+  renders as its bare DID (`scope_display`); the beta text asks for an
+  unverified marker with the DID available to inspect. Declaration `title`
+  length (≤ 64) is not checked.
 
 ### W4. XRPC surface (~27 routes)
 One file per route per the route-isolation rule; queries in `db/`, auth in
@@ -974,7 +1082,10 @@ other authors' `#atproto_kem` keys when acting as a syncer, refreshing the DID
 doc on MAC failure. The `#atproto_space`/`#atproto_space_host` entries and
 their fallback rules no longer exist — the authority resolves via
 `#atproto_pds` and `#atproto`. KEM-key rotation does not change repo hashes
-or revisions.
+or revisions. **Open (2026-12-04):** `submitPlcOperation` checks the signer
+and `prev` only, so it submits an operation that drops or replaces the
+account's `atproto_kem`; the beta text says a PDS should refuse it, and the
+reference at the pin already does.
 
 ### W7. Lifecycle & migration
 Deactivation/suspension/takedown checks on every space read/write path;
@@ -997,6 +1108,11 @@ be reworked to the spec'd shape and the authority-meta half added. Oplog reset n
 code: the new host's oplog simply starts empty, and a syncer reconnecting with
 a `since` from the old host folds to a set hash the new head does not match —
 already the signal to heal with a full `getRepo`.
+
+**Past the pin (2026-12-04):** the reference's `importRepo` now leaves the
+archive's policy and member records out and republishes them, in the
+authority's own repo, from what `importSpaceMeta` set. Custos still takes
+them from the archive, as the reference did at `355b733` (§0).
 
 ### W8. Ops, tooling, product surface (follow-on)
 Rate limiting keyed by space credential; metrics; admin-companion moderation
@@ -1069,6 +1185,11 @@ resident.
   Message Signatures), replaces registration with webhooks, and renames
   eight methods — so the MAC and notification slices have now been
   respecified in consecutive weeks and are the least settled parts.
+  The 2026-12-01 beta text changes the posture: details may still move, but
+  upstream now aims for backwards-compatible changes, and its 2026-12-04
+  delta was clarifications only. The remaining churn risk is that the
+  reference keeps moving on atproto `main` while the pin and this routine's
+  watch target are still the frozen `permissioned-data` branch.
   The 2026-11-27 delta rewrote the space URI syntax everywhere it appears —
   params, token `sub`s, MAC headers, STAR metadata, stored keys — and makes
   old-form tokens and archives fail against upgraded hosts, so the re-pin to
