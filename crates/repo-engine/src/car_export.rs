@@ -3,6 +3,7 @@
 // Exports a repository as a CARv1 file for com.atproto.sync.getRepo, and computes
 // the set of blocks reachable from a root commit (used by CAR export and block GC).
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
@@ -200,15 +201,16 @@ where
         let mut next = Some(mst_root);
         while let Some(cid) = next {
             proof.insert(cid);
-            if !nodes.contains_key(&cid) {
-                let mut bytes = Vec::new();
-                store
-                    .read_block_into(cid, &mut bytes)
-                    .await
-                    .map_err(|e| CarExportError::BlockStore(format!("read MST node {cid}: {e}")))?;
-                nodes.insert(cid, parse_mst_node(cid, &bytes)?);
-            }
-            let items = nodes.get(&cid).map_or(&[][..], Vec::as_slice);
+            let items = match nodes.entry(cid) {
+                Entry::Occupied(node) => node.into_mut(),
+                Entry::Vacant(slot) => {
+                    let mut bytes = Vec::new();
+                    store.read_block_into(cid, &mut bytes).await.map_err(|e| {
+                        CarExportError::BlockStore(format!("read MST node {cid}: {e}"))
+                    })?;
+                    slot.insert(parse_mst_node(cid, &bytes)?)
+                }
+            };
 
             // The first leaf at or after `key`. `items.len()` when every leaf sorts before it.
             let index = items
