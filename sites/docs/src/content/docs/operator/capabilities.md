@@ -278,10 +278,11 @@ Two operational knobs exist today: `rate_limit.space_credential_per_5min`
 (`EZPDS_RATE_LIMIT_SPACE_CREDENTIAL_PER_5MIN`) caps per-credential request
 volume, and the oplog is compacted on a fixed seven-day retention (a syncer
 further behind heals with a full `getRepo` — by spec, never a correctness
-problem). The two background sweeps behind that (jti replay retention, oplog
-compaction) run while spaces are enabled and report their last completed pass
-under `sweeps` in `GET /v1/admin/health` (`null` while spaces are off, like an
-idle sweep).
+problem). Three background sweeps run while spaces are enabled and report their
+last completed pass under `sweeps` in `GET /v1/admin/health` (`null` while
+spaces are off, like an idle sweep): `spaceJtiSweep` (jti replay retention),
+`spaceOplogSweep` (oplog compaction), and `spaceNotifyRetrySweep` (durable retry
+of the syncer notices and repo-update notifications that must arrive).
 
 **Controlled by:** `spaces.enabled` and `signing_key_master_key`, both
 required. The switch is off by default while the protocol is pre-launch alpha:
