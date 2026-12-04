@@ -280,7 +280,7 @@ pub(super) async fn handle_authorization_code(
             token_type: super::token_type(jkt.as_deref()),
             expires_in: terms.ttl_secs(),
             refresh_token: refresh.plaintext,
-            scope: super::response_scope(client_scope.as_deref(), granted_scope),
+            scope: super::response_scope(client_scope.as_deref(), granted_scope, &auth_code.did),
             sub: auth_code.did,
         }),
     )

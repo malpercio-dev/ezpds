@@ -252,17 +252,22 @@ pub struct TokenResponse {
 
 // ── Helper functions ────────────────────────────────────────────────────────────
 
-/// The token response's `scope`: the grant in the client's own spelling when the flow kept the
-/// string the client sent (V086), and in canonical form otherwise. The access token and the
-/// stored grant stay canonical. Clients look for their own scope strings in this field, and the
-/// reference authorization server returns them unchanged.
-fn response_scope(client_scope: Option<&str>, granted_scope: String) -> String {
-    match client_scope {
-        Some(requested) => {
-            custos_core::auth::oauth_scopes::respell_granted_scope(requested, &granted_scope)
-        }
+/// The token response's `scope`, as the reference authorization server answers: the grant in
+/// the client's own spelling when the flow kept the string the client sent (V086) and in
+/// canonical form otherwise, with every `space:` token granted for `self` naming `did`, the
+/// account that granted it. The access token and the stored grant stay canonical. A client
+/// reads what it was granted from this field, by its own scope strings and by the DID.
+fn response_scope(client_scope: Option<&str>, granted_scope: String, did: &str) -> String {
+    use custos_core::auth::oauth_scopes::{resolve_space_self_authority, respell_granted_scope};
+    let spelled = match client_scope {
+        Some(requested) => respell_granted_scope(requested, &granted_scope),
         None => granted_scope,
-    }
+    };
+    spelled
+        .split_whitespace()
+        .map(|token| resolve_space_self_authority(token, did).unwrap_or_else(|| token.to_string()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Claims for an OAuth 2.0 AT+JWT access token (RFC 9068).
