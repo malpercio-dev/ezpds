@@ -185,7 +185,8 @@ mod tests {
         assert_eq!(car.roots().next().unwrap().to_string(), head);
         assert!(rx.try_recv().is_err(), "exactly one event");
 
-        let audit: Vec<(String, String, Option<String>, String, Option<String>)> = sqlx::query_as(
+        type AuditRow = (String, String, Option<String>, String, Option<String>);
+        let audit: Vec<AuditRow> = sqlx::query_as(
             "SELECT actor, action, subject, outcome, detail FROM admin_audit_events",
         )
         .fetch_all(&state.db)
