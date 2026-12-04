@@ -2,8 +2,9 @@
 //
 // Turns the `space:` scope tokens of an authorization request into the user-legible text the
 // consent screen shows: the space type declaration's `title` in place of the raw NSID, a named
-// authority DID's bidirectionally-verified handle in place of the DID, the collections a bare
-// grant actually covers, and the broad-grant warning. Real network I/O (DNS, HTTP) — like
+// authority DID's bidirectionally-verified handle beside the DID (or an explicit unverified state
+// when no handle verifies), the collections a bare grant actually covers, and the broad-grant
+// warning. Real network I/O (DNS, HTTP) — like
 // `auth/permission_sets.rs`, whose Lexicon resolution path this reuses, it can't be a pure
 // Functional Core despite living in `auth/`.
 //
@@ -13,9 +14,10 @@
 // label degrades. So every lookup below falls back rather than failing the request, and the
 // warning — derived from the token alone — never depends on the network at all.
 //
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use common::Did;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
@@ -32,6 +34,11 @@ use crate::auth::permission_sets::{
 /// anti-amplification cap `permission_sets::MAX_INCLUDE_TOKENS_PER_REQUEST` puts on `include:`.
 /// Types past the cap render under their raw NSID rather than failing the page.
 const MAX_SPACE_TYPES_PER_REQUEST: usize = 5;
+
+/// Longest `title` (or `title:lang` value) a declaration may carry, in UTF-8 bytes: the
+/// Lexicon `maxLength` the reference's lexicon-document schema puts on the field. A longer
+/// title is treated as absent, never truncated — a cut-off name can mislead on a consent screen.
+const MAX_TITLE_BYTES: usize = 64;
 
 // ── Space type declarations ─────────────────────────────────────────────────────
 
@@ -56,17 +63,19 @@ pub struct SpaceTypeDecl {
 impl SpaceTypeDecl {
     /// The declaration's title in the best available language: an exact `title:lang` tag match
     /// first, then a primary-subtag match (`es-419` accepts an `es` entry), then the base `title`.
+    /// A candidate that is empty or longer than `MAX_TITLE_BYTES` is skipped for the next one.
     fn localized_title(&self, langs: &[String]) -> Option<&str> {
+        let usable = |title: &&String| !title.is_empty() && title.len() <= MAX_TITLE_BYTES;
         for tag in langs {
-            if let Some(title) = self.title_lang.get(tag) {
+            if let Some(title) = self.title_lang.get(tag).filter(usable) {
                 return Some(title);
             }
             let primary = tag.split('-').next().unwrap_or(tag);
-            if let Some(title) = self.title_lang.get(primary) {
+            if let Some(title) = self.title_lang.get(primary).filter(usable) {
                 return Some(title);
             }
         }
-        self.title.as_deref()
+        self.title.as_ref().filter(usable).map(String::as_str)
     }
 }
 
@@ -118,16 +127,27 @@ pub async fn resolve_space_type_cached(
 /// How a `*` space type reads on the consent screen, since no declaration can name it.
 pub const WILDCARD_TYPE_LABEL: &str = "Any kind of space";
 
+/// How a named authority DID reads on the consent screen. The DID is carried in both states so
+/// the page can always show it.
+#[derive(Debug, PartialEq)]
+pub enum AuthorityDisplay {
+    /// The DID's handle verified bidirectionally.
+    Verified { handle: String, did: Did },
+    /// No handle verified: resolution failed, the handle is `handle.invalid`, or nothing was
+    /// resolved at all (`space_displays_without_resolution`).
+    Unverified { did: Did },
+}
+
 /// What the consent screen renders for one `space:` token, in place of the raw token.
 #[derive(Debug, Default, PartialEq)]
 pub struct SpaceDisplay {
     /// The declaration's localized `title`; `WILDCARD_TYPE_LABEL` for a `*` type, and the raw
-    /// NSID when a concrete type's declaration could not be resolved or carries no title.
+    /// NSID when a concrete type's declaration could not be resolved or carries no usable title.
     pub type_label: String,
     /// How the grant's `authority` reads: `None` for `self` (the user's own account, which the
-    /// spec says needs no presentation) and for `*` (covered by `broad` instead), otherwise a
-    /// named DID's bidirectionally-verified handle, falling back to the DID itself.
-    pub authority_label: Option<String>,
+    /// spec says needs no presentation) and for `*` (covered by `any_authority` instead),
+    /// otherwise the named DID with its verified handle or its unverified state.
+    pub authority: Option<AuthorityDisplay>,
     /// Whether the grant covers spaces under any authority.
     pub any_authority: bool,
     /// The collections the grant can write, resolved: its own `collection=` values, or the
@@ -156,7 +176,8 @@ fn parse_space_grants(scope: &str) -> Vec<(&str, SpaceGrant)> {
 
 /// Assemble the display map from already-resolved inputs. Pure: every field either comes from
 /// the token itself or from a `decls`/`handles` entry a caller resolved, and a missing entry is
-/// the degraded case rather than an error.
+/// the degraded case rather than an error. `handles` holds verified handles only. A named
+/// authority that is not a valid DID gets no entry, so its token renders raw.
 fn build_displays(
     grants: &[(&str, SpaceGrant)],
     decls: &HashMap<&str, SpaceTypeDecl>,
@@ -165,7 +186,20 @@ fn build_displays(
 ) -> SpaceDisplayMap {
     grants
         .iter()
-        .map(|(token, grant)| {
+        .filter_map(|(token, grant)| {
+            let authority = match grant.authority.as_str() {
+                "self" | "*" => None,
+                named => {
+                    let did = Did::parse(named).ok()?;
+                    Some(match handles.get(named) {
+                        Some(handle) => AuthorityDisplay::Verified {
+                            handle: handle.clone(),
+                            did,
+                        },
+                        None => AuthorityDisplay::Unverified { did },
+                    })
+                }
+            };
             let decl = decls.get(grant.space_type.as_str());
             let any_authority = grant.authority == "*";
 
@@ -191,22 +225,20 @@ fn build_displays(
                     None if grant.space_type == "*" => WILDCARD_TYPE_LABEL.to_string(),
                     None => grant.space_type.clone(),
                 },
-                authority_label: match grant.authority.as_str() {
-                    "self" | "*" => None,
-                    did => Some(handles.get(did).cloned().unwrap_or_else(|| did.to_string())),
-                },
+                authority,
                 any_authority,
                 collections,
                 broad: grant.space_type == "*" && any_authority,
                 manage: grant.manage.clone(),
             };
-            ((*token).to_string(), display)
+            Some(((*token).to_string(), display))
         })
         .collect()
 }
 
 /// The token-only half of the display map: everything derivable with no network I/O at all —
-/// the broad-grant warning, explicit collections, and the raw NSID as the label.
+/// the broad-grant warning, explicit collections, the raw NSID as the label, and a named
+/// authority as unverified.
 ///
 /// For the paths that must not resolve. The password-error re-render is the one that matters:
 /// it happens before the login rate-limit gate, and doing outbound DNS/HTTP there would hand an
@@ -224,8 +256,8 @@ pub fn space_displays_without_resolution(scope: &str) -> SpaceDisplayMap {
 
 /// Build the display map for every `space:` token in an already-normalized `scope`.
 ///
-/// Best-effort throughout: an unresolvable declaration or handle degrades that field to the raw
-/// NSID or DID rather than failing, because — unlike `include:` expansion — the rendered checkbox
+/// Best-effort throughout: an unresolvable declaration degrades the label to the raw NSID and an
+/// unverifiable handle marks the authority unverified rather than failing, because — unlike `include:` expansion — the rendered checkbox
 /// value is the token itself, so a degraded label can't desync what the user approves from what
 /// is granted.
 ///
@@ -265,30 +297,31 @@ pub async fn resolve_space_displays(
     }
 
     let mut handles: HashMap<&str, String> = HashMap::new();
+    let mut looked_up: HashSet<&str> = HashSet::new();
     for (_, grant) in &grants {
         let did = grant.authority.as_str();
-        if did == "self" || did == "*" || handles.contains_key(did) {
+        if did == "self" || did == "*" || !looked_up.insert(did) {
             continue;
         }
-        handles.insert(did, authority_handle(state, did).await);
+        if let Some(handle) = authority_handle(state, did).await {
+            handles.insert(did, handle);
+        }
     }
 
     build_displays(&grants, &decls, &handles, langs)
 }
 
-/// A named authority DID's bidirectionally-verified handle, or the DID when none verifies.
+/// A named authority DID's bidirectionally-verified handle, or `None` when none verifies.
 ///
 /// "Bidirectional" is what `verified_handle_for_did` enforces: the DID document must claim the
 /// handle *and* the handle must resolve back to this DID. A one-way claim is exactly the
 /// spoofing a consent screen must not repeat back to the user as fact.
-async fn authority_handle(state: &CoreState, did: &str) -> String {
-    let Ok(doc) = resolution::resolve_did_document(state, did).await else {
-        return did.to_string();
-    };
-    match resolution::verified_handle_for_did(state, did, &doc).await {
-        Ok(handle) if handle != resolution::INVALID_HANDLE => handle,
-        _ => did.to_string(),
-    }
+async fn authority_handle(state: &CoreState, did: &str) -> Option<String> {
+    let doc = resolution::resolve_did_document(state, did).await.ok()?;
+    resolution::verified_handle_for_did(state, did, &doc)
+        .await
+        .ok()
+        .filter(|handle| handle != resolution::INVALID_HANDLE)
 }
 
 /// Parse an `Accept-Language` header into preferred language tags, most-preferred first.
@@ -378,7 +411,7 @@ mod tests {
             "a bare grant's write targets come from the declaration"
         );
         assert!(!d.broad);
-        assert_eq!(d.authority_label, None, "authority=self needs no display");
+        assert_eq!(d.authority, None, "authority=self needs no display");
     }
 
     #[tokio::test]
@@ -567,7 +600,7 @@ mod tests {
     // ── Authority handle ─────────────────────────────────────────────────────
 
     #[tokio::test]
-    async fn a_named_authority_falls_back_to_the_did_when_no_handle_verifies() {
+    async fn a_named_authority_is_unverified_when_no_handle_verifies() {
         // A syntactically valid did:plc — the grammar drops a malformed authority outright, so a
         // fixture that isn't one would test nothing.
         const NAMED_AUTHORITY: &str = "did:plc:abc234abc234abc234abc234";
@@ -583,10 +616,101 @@ mod tests {
         .await;
 
         assert_eq!(
-            displays[&token].authority_label.as_deref(),
-            Some(NAMED_AUTHORITY),
+            displays[&token].authority,
+            Some(AuthorityDisplay::Unverified {
+                did: Did::parse(NAMED_AUTHORITY).unwrap()
+            }),
             "an unverifiable handle must never be shown as if it were verified"
         );
+    }
+
+    /// The pure half: a resolved handle is carried beside the DID, never in place of it.
+    #[test]
+    fn a_verified_handle_is_carried_with_its_did() {
+        const NAMED_AUTHORITY: &str = "did:plc:abc234abc234abc234abc234";
+        let token = format!("space:com.atmoboards.forum?authority={NAMED_AUTHORITY}");
+        let grants = parse_space_grants(&token);
+        let handles = HashMap::from([(NAMED_AUTHORITY, "atmoboards.com".to_string())]);
+
+        let displays = build_displays(&grants, &HashMap::new(), &handles, &[]);
+
+        assert_eq!(
+            displays[&token].authority,
+            Some(AuthorityDisplay::Verified {
+                handle: "atmoboards.com".to_string(),
+                did: Did::parse(NAMED_AUTHORITY).unwrap()
+            })
+        );
+    }
+
+    // ── Title length ─────────────────────────────────────────────────────────
+
+    fn decl_titled(title: &str, title_lang: &[(&str, &str)]) -> SpaceTypeDecl {
+        SpaceTypeDecl {
+            title: Some(title.to_string()),
+            title_lang: title_lang
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            collections: Vec::new(),
+        }
+    }
+
+    fn type_label(decl: SpaceTypeDecl, langs: &[String]) -> String {
+        let token = "space:com.atmoboards.forum";
+        let grants = parse_space_grants(token);
+        let decls = HashMap::from([("com.atmoboards.forum", decl)]);
+        let mut displays = build_displays(&grants, &decls, &HashMap::new(), langs);
+        displays.remove(token).map(|d| d.type_label).unwrap()
+    }
+
+    #[test]
+    fn a_title_at_the_limit_is_shown() {
+        let title = "a".repeat(MAX_TITLE_BYTES);
+        assert_eq!(type_label(decl_titled(&title, &[]), &[]), title);
+    }
+
+    #[test]
+    fn a_title_over_the_limit_degrades_to_the_raw_nsid() {
+        let title = "a".repeat(MAX_TITLE_BYTES + 1);
+        assert_eq!(
+            type_label(decl_titled(&title, &[]), &[]),
+            "com.atmoboards.forum",
+            "an over-long title is dropped, not truncated"
+        );
+        assert_eq!(
+            type_label(decl_titled("", &[]), &[]),
+            "com.atmoboards.forum",
+            "an empty title names nothing"
+        );
+    }
+
+    /// The limit is the Lexicon `maxLength`, which counts UTF-8 bytes: 22 three-byte characters
+    /// are 66 bytes.
+    #[test]
+    fn the_title_limit_counts_utf8_bytes() {
+        assert_eq!(
+            type_label(decl_titled(&"\u{3042}".repeat(21), &[]), &[]),
+            "\u{3042}".repeat(21)
+        );
+        assert_eq!(
+            type_label(decl_titled(&"\u{3042}".repeat(22), &[]), &[]),
+            "com.atmoboards.forum"
+        );
+    }
+
+    #[test]
+    fn an_over_long_localized_title_falls_back_to_the_base_title() {
+        let long = "a".repeat(MAX_TITLE_BYTES + 1);
+        let decl = decl_titled("AtmoBoards Forum", &[("es-419", &long), ("es", "Foro")]);
+        assert_eq!(
+            type_label(decl, &["es-419".to_string()]),
+            "Foro",
+            "an over-long exact match is skipped for the primary subtag"
+        );
+
+        let decl = decl_titled("AtmoBoards Forum", &[("es", &long)]);
+        assert_eq!(type_label(decl, &["es".to_string()]), "AtmoBoards Forum");
     }
 
     // ── preferred_languages ──────────────────────────────────────────────────

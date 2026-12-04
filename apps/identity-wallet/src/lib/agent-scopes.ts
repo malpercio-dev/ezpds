@@ -79,7 +79,8 @@ function describeSpace(rest: string): string {
       ? `your ${kind}`
       : authority === '*'
         ? `${kind} run by anyone`
-        : `${kind} run by ${authority}`;
+        : // The wallet resolves no handle for a named authority, so it says so beside the DID.
+          `${kind} run by ${authority} (handle not verified)`;
   let summary = `${capitalize(verbs)} records in ${whose}`;
   if (manage.length) {
     summary += ` — and ${joinWords(manage.map((m) => ACTION_VERBS[m] ?? m))} those spaces themselves`;

@@ -47,11 +47,12 @@ describe('describeScope', () => {
     expect(describeScope('space:*?action=read&action=read_self').summary).toBe(
       'Read records in your private spaces'
     );
-    // Foreign authority and the anyone wildcard are said out loud.
+    // Foreign authority and the anyone wildcard are said out loud. A named authority is a DID
+    // the wallet has verified no handle for, and the sentence says so.
     expect(
       describeScope('space:org.example.bucket?authority=did:plc:abc234567abc234567abc234').summary
     ).toBe(
-      'Read, create, edit, and delete records in org.example.bucket private spaces run by did:plc:abc234567abc234567abc234'
+      'Read, create, edit, and delete records in org.example.bucket private spaces run by did:plc:abc234567abc234567abc234 (handle not verified)'
     );
     expect(describeScope('space:*?authority=*&collection=*').summary).toBe(
       'Read, create, edit, and delete records in private spaces run by anyone'
