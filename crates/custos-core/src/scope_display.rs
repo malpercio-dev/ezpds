@@ -17,6 +17,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use common::Did;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
@@ -131,10 +132,10 @@ pub const WILDCARD_TYPE_LABEL: &str = "Any kind of space";
 #[derive(Debug, PartialEq)]
 pub enum AuthorityDisplay {
     /// The DID's handle verified bidirectionally.
-    Verified { handle: String, did: String },
+    Verified { handle: String, did: Did },
     /// No handle verified: resolution failed, the handle is `handle.invalid`, or nothing was
     /// resolved at all (`space_displays_without_resolution`).
-    Unverified { did: String },
+    Unverified { did: Did },
 }
 
 /// What the consent screen renders for one `space:` token, in place of the raw token.
@@ -175,7 +176,8 @@ fn parse_space_grants(scope: &str) -> Vec<(&str, SpaceGrant)> {
 
 /// Assemble the display map from already-resolved inputs. Pure: every field either comes from
 /// the token itself or from a `decls`/`handles` entry a caller resolved, and a missing entry is
-/// the degraded case rather than an error. `handles` holds verified handles only.
+/// the degraded case rather than an error. `handles` holds verified handles only. A named
+/// authority that is not a valid DID gets no entry, so its token renders raw.
 fn build_displays(
     grants: &[(&str, SpaceGrant)],
     decls: &HashMap<&str, SpaceTypeDecl>,
@@ -184,7 +186,20 @@ fn build_displays(
 ) -> SpaceDisplayMap {
     grants
         .iter()
-        .map(|(token, grant)| {
+        .filter_map(|(token, grant)| {
+            let authority = match grant.authority.as_str() {
+                "self" | "*" => None,
+                named => {
+                    let did = Did::parse(named).ok()?;
+                    Some(match handles.get(named) {
+                        Some(handle) => AuthorityDisplay::Verified {
+                            handle: handle.clone(),
+                            did,
+                        },
+                        None => AuthorityDisplay::Unverified { did },
+                    })
+                }
+            };
             let decl = decls.get(grant.space_type.as_str());
             let any_authority = grant.authority == "*";
 
@@ -210,24 +225,13 @@ fn build_displays(
                     None if grant.space_type == "*" => WILDCARD_TYPE_LABEL.to_string(),
                     None => grant.space_type.clone(),
                 },
-                authority: match grant.authority.as_str() {
-                    "self" | "*" => None,
-                    did => Some(match handles.get(did) {
-                        Some(handle) => AuthorityDisplay::Verified {
-                            handle: handle.clone(),
-                            did: did.to_string(),
-                        },
-                        None => AuthorityDisplay::Unverified {
-                            did: did.to_string(),
-                        },
-                    }),
-                },
+                authority,
                 any_authority,
                 collections,
                 broad: grant.space_type == "*" && any_authority,
                 manage: grant.manage.clone(),
             };
-            ((*token).to_string(), display)
+            Some(((*token).to_string(), display))
         })
         .collect()
 }
@@ -614,7 +618,7 @@ mod tests {
         assert_eq!(
             displays[&token].authority,
             Some(AuthorityDisplay::Unverified {
-                did: NAMED_AUTHORITY.to_string()
+                did: Did::parse(NAMED_AUTHORITY).unwrap()
             }),
             "an unverifiable handle must never be shown as if it were verified"
         );
@@ -634,7 +638,7 @@ mod tests {
             displays[&token].authority,
             Some(AuthorityDisplay::Verified {
                 handle: "atmoboards.com".to_string(),
-                did: NAMED_AUTHORITY.to_string()
+                did: Did::parse(NAMED_AUTHORITY).unwrap()
             })
         );
     }

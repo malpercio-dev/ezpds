@@ -1030,7 +1030,7 @@ mod tests {
                 type_label: "AtmoBoards Forum".to_string(),
                 authority: Some(AuthorityDisplay::Verified {
                     handle: "atmoboards.com".to_string(),
-                    did: "did:plc:abc123".to_string(),
+                    did: common::Did::parse("did:plc:abc123").unwrap(),
                 }),
                 ..SpaceDisplay::default()
             },
@@ -1049,7 +1049,7 @@ mod tests {
             SpaceDisplay {
                 type_label: "AtmoBoards Forum".to_string(),
                 authority: Some(AuthorityDisplay::Unverified {
-                    did: "did:plc:abc123".to_string(),
+                    did: common::Did::parse("did:plc:abc123").unwrap(),
                 }),
                 ..SpaceDisplay::default()
             },
