@@ -26,7 +26,7 @@ pub mod transfers;
 
 use migrations::{Migration, MIGRATIONS};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use sqlx::SqlitePool;
+use sqlx::{Connection, SqlitePool};
 use std::str::FromStr;
 
 /// Errors from database pool creation or migration execution.
@@ -58,6 +58,12 @@ pub enum DbError {
 ///
 /// Note: Pool creation succeeds even if the file path is invalid; the failure surfaces
 /// at the first query. To fail fast on bad config, consider adding `min_connections(1)`.
+///
+/// A connection that comes back with a transaction still open in sqlx's count is closed, and
+/// the pool opens a new one. SQLite ends a transaction by itself on some errors (`SQLITE_FULL`
+/// on a single-row statement is one); sqlx's `ROLLBACK` then fails and its depth never returns
+/// to 0. Every later `begin()` on that connection is a `SAVEPOINT`, and a rollback leaves a
+/// transaction open that swallows the writes after it.
 #[tracing::instrument(skip(url), err, fields(db.system = "sqlite"))]
 pub async fn open_pool(url: &str) -> Result<SqlitePool, DbError> {
     let opts = SqliteConnectOptions::from_str(url)
@@ -68,6 +74,20 @@ pub async fn open_pool(url: &str) -> Result<SqlitePool, DbError> {
 
     SqlitePoolOptions::new()
         .max_connections(1)
+        .after_release(|conn, _meta| {
+            Box::pin(async move {
+                // A dropped transaction only queues its ROLLBACK: flush it before reading the depth.
+                conn.ping().await?;
+                if conn.is_in_transaction() {
+                    tracing::error!(
+                        "pooled connection came back inside a transaction; closing it so the \
+                         next acquire opens a clean one"
+                    );
+                    return Ok(false);
+                }
+                Ok(true)
+            })
+        })
         .connect_with(opts)
         .await
         .map_err(DbError::Pool)
