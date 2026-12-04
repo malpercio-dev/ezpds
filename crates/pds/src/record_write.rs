@@ -629,9 +629,11 @@ pub async fn commit_repo_write(
 
     // This commit's block diff, computed once here while both block sets are still present
     // (pre-GC), from a single walk of the new root (plus one of the previous root). `added` drives
-    // the firehose diff CAR and the per-block rev tag for getRepo?since — tagging this precise set
-    // (not "all untagged blocks") is what keeps the rev correct under concurrent same-repo writes
-    // (see `db::blocks::tag_blocks_rev`). `new_reachable` is reused as the post-commit GC keep-set
+    // the per-block rev tag for getRepo?since — tagging this precise set (not "all untagged
+    // blocks") is what keeps the rev correct under concurrent same-repo writes (see
+    // `db::blocks::tag_blocks_rev`). The firehose CAR is `added` plus the ops' covering proofs,
+    // which are not new blocks and must stay out of the rev tag (see
+    // `repo_engine::build_commit_car`). `new_reachable` is reused as the post-commit GC keep-set
     // below, so the GC does not recompute full-repo reachability a second time on every write.
     // `cid_strs`/`gc_keep` are kept independently of `blocks` (rather than as one `Option` bundle)
     // because the rev tag and GC still run even if the CAR later fails to build — only the firehose
@@ -657,18 +659,21 @@ pub async fn commit_repo_write(
     let gc_keep: Option<HashSet<String>> = diff
         .as_ref()
         .map(|d| d.new_reachable.iter().map(|c| c.to_string()).collect());
+    let op_keys: Vec<String> = ops.iter().map(|op| op.path()).collect();
     let blocks = match diff {
-        Some(d) => match repo_engine::build_car_from_cids(&mut store, new_root, d.added).await {
-            Ok(blocks) => Some(blocks),
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    did = %did,
-                    "failed to build firehose commit CAR; dropping event (non-fatal)"
-                );
-                None
+        Some(d) => {
+            match repo_engine::build_commit_car(&mut store, new_root, d.added, &op_keys).await {
+                Ok(blocks) => Some(blocks),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        did = %did,
+                        "failed to build firehose commit CAR; dropping event (non-fatal)"
+                    );
+                    None
+                }
             }
-        },
+        }
         None => None,
     };
 
