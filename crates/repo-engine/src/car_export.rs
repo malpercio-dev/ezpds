@@ -375,7 +375,10 @@ mod tests {
     use super::*;
     use atrium_repo::blockstore::MemoryBlockStore;
 
+    use atrium_repo::mst::Tree;
+
     use crate::genesis::create_genesis_repo;
+    use crate::records::{apply_writes, WriteOp};
     use crate::test_support::test_signer;
 
     /// Build a repo with one record. Returns (store, new_root, record_cid).
@@ -879,5 +882,113 @@ mod tests {
             streamed_header.as_slice(),
             "streamed header bytes must match CarStore's header bytes"
         );
+    }
+
+    /// A repo of `n` records under one collection, written one commit per record. Returns the
+    /// store, the head commit, and the record keys in MST order.
+    async fn repo_with_records(n: usize) -> (MemoryBlockStore, Cid, Vec<String>) {
+        let mut store = MemoryBlockStore::new();
+        let signer = test_signer();
+        let genesis = create_genesis_repo(&mut store, "did:plc:proof", &signer)
+            .await
+            .unwrap();
+        let keys: Vec<String> = (0..n)
+            .map(|i| format!("blue.moji.collection.item/k{i:04}"))
+            .collect();
+        let creates: Vec<WriteOp> = keys
+            .iter()
+            .map(|key| WriteOp::Create {
+                key: key.clone(),
+                value: serde_json::json!({ "name": key }),
+            })
+            .collect();
+        let mut repo = Repository::open(&mut store, genesis).await.unwrap();
+        apply_writes(&mut repo, &signer, &creates).await.unwrap();
+        let root = repo.root();
+        (store, root, keys)
+    }
+
+    /// Apply `writes` as one commit on top of `prev_root`, then undo every op against a store that
+    /// holds only the commit's own CAR. Asserts that each op key's path is walkable inside the CAR
+    /// and that the undone tree is the previous commit's MST root, which is the check a Sync 1.1
+    /// consumer runs against `prevData`.
+    async fn assert_commit_car_inverts(
+        store: &mut MemoryBlockStore,
+        prev_root: Cid,
+        writes: &[WriteOp],
+    ) {
+        let signer = test_signer();
+        let mut repo = Repository::open(&mut *store, prev_root).await.unwrap();
+        let prev_data = repo.commit().data();
+        let outcomes = apply_writes(&mut repo, &signer, writes).await.unwrap();
+        let new_root = repo.root();
+        let new_data = Repository::open(&mut *store, new_root)
+            .await
+            .unwrap()
+            .commit()
+            .data();
+
+        let keys: Vec<&str> = outcomes.iter().map(|o| o.key.as_str()).collect();
+        let car = export_commit_blocks_car(&mut *store, Some(prev_root), new_root)
+            .await
+            .unwrap();
+
+        // The CAR doubles as the consumer's whole blockstore: reads see only its blocks, and the
+        // nodes the inversion writes are appended to it.
+        let mut car_store = CarStore::open(Cursor::new(car)).await.unwrap();
+        let unwalkable: Vec<&str> = {
+            let mut tree = Tree::open(&mut car_store, new_data);
+            let mut missing = Vec::new();
+            for key in &keys {
+                if tree.extract_path(key).await.is_err() {
+                    missing.push(*key);
+                }
+            }
+            missing
+        };
+        assert!(
+            unwalkable.is_empty(),
+            "{} of {} op keys need an MST block the commit CAR omits: {unwalkable:?}",
+            unwalkable.len(),
+            keys.len(),
+        );
+
+        let mut tree = Tree::open(&mut car_store, new_data);
+        for outcome in outcomes.iter().rev() {
+            match (outcome.prev, outcome.cid) {
+                (None, Some(_)) => tree.delete(&outcome.key).await,
+                (Some(prev), Some(_)) => tree.update(&outcome.key, prev).await,
+                (Some(prev), None) => tree.add(&outcome.key, prev).await,
+                (None, None) => Ok(()),
+            }
+            .unwrap_or_else(|e| panic!("undo {} from the commit CAR alone: {e}", outcome.key));
+        }
+        assert_eq!(
+            tree.root(),
+            prev_data,
+            "undoing every op from the commit CAR alone must reach prevData"
+        );
+    }
+
+    #[tokio::test]
+    async fn bulk_delete_commit_car_inverts_to_prev_data() {
+        let (mut store, prev_root, keys) = repo_with_records(600).await;
+
+        // Every sixth key: scattered deletes leave neighbouring subtrees untouched, which is where
+        // the plain block diff has nothing to say about a deleted key's surroundings.
+        let deleted: Vec<&String> = keys.iter().step_by(6).collect();
+        assert_eq!(deleted.len(), 100);
+        assert!(
+            deleted
+                .iter()
+                .any(|k| crate::mst::leading_zero_bitpairs(k.as_bytes()) >= 1),
+            "the delete set must include a key above MST layer 0"
+        );
+        let writes: Vec<WriteOp> = deleted
+            .into_iter()
+            .map(|key| WriteOp::Delete { key: key.clone() })
+            .collect();
+
+        assert_commit_car_inverts(&mut store, prev_root, &writes).await;
     }
 }
