@@ -1,11 +1,11 @@
 # Atproto Spaces (proposal 0016, née Permissioned Data) — Custos Gap Analysis
 
-**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27, 2026-12-04 (weekly watch)
+**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27, 2026-12-04 (weekly watch) · 2026-12-04 (pin moved to `@atproto/pds@0.6.0`)
 **Status:** Research / gap analysis — updated for the alpha; implementation green-lit for Phase 0
 **Sources:**
 - [0016 proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) (canonical; kept in sync with the reference implementation as of the alpha; last diffed against commit `9624615`, the beta text)
 - [The Atproto Spaces Alpha is Live](https://atproto.com/blog/atproto-spaces-alpha) (2026-08-20 announcement)
-- Reference implementation: `permissioned-data` branch of bluesky-social/atproto (frozen at the pin `355b733`; merged to `main` on 2026-11-30 as atproto pull request 6031, where upstream work now continues — see the 2026-12-04 entry in §0) — lexicons under `lexicons/com/atproto/{space,memberspace,managedspace,personalspace}/`, protocol library in `packages/space/` (LtHash, deniable commits, DPoP, sync — **with golden test vectors**)
+- Reference implementation: bluesky-social/atproto `main`, frozen at the pin `fd0f815` (the release tag `@atproto/pds@0.6.0`, the first release with Spaces; the `permissioned-data` branch it grew on stopped at `355b733` — see the two 2026-12-04 entries in §0) — lexicons under `lexicons/com/atproto/{space,memberspace,managedspace,personalspace}/`, protocol library in `packages/space/` (LtHash, deniable commits, DPoP, sync — **with golden test vectors**)
 - [Permissioned Data Diary 7: Off the Record](https://dholms.leaflet.pub/3mqtqvjidqs2p) (2026-07-17 — repo structure, signing, sync rationale); earlier diaries: [Diary 2: Buckets](https://dholms.leaflet.pub/3mfrsbcn2gk2a), [Diary 4: The Big Picture](https://dholms.leaflet.pub/3mhj6bcqats2o)
 - [Community forum discussion](https://discourse.atprotocol.community/t/permissioned-data-proposal-discussion/946) (the proposal now points at the [private data working group](https://discourse.atmosphere.community/c/wg/privatedatawg/16) instead)
 
@@ -671,6 +671,100 @@ byte-identical, so no golden vector moved.
    (`spaces-migration/`, internal `…SpacesMigration` endpoints) is
    reference-PDS internals.
 
+### 2026-12-04 pin move — conformance target is `@atproto/pds@0.6.0` (`fd0f815`)
+
+The maintainer decided the question the weekly watch raised (Linear MM-776):
+
+- **Target.** The conformance pin moves from `permissioned-data` @ `355b733`
+  to the atproto release tag `@atproto/pds@0.6.0`, commit
+  `fd0f815af7cbbd4db21301449e1036ae70e2c2ce` on `main`. It is the first
+  release that contains Spaces (atproto pull request 6031, `209184e`, is its
+  direct ancestor), and `@atproto/space@0.1.0` names the same commit. The
+  tooling pins the commit SHA and names the tag beside it.
+- **Freeze policy.** Unchanged. The pin moves only through an issue. The
+  weekly watch reports each upstream delta, and nothing is adopted silently.
+  Releases `@atproto/pds@0.6.1` to `0.6.3` already exist and are not the
+  target. Between the pin and `0.6.3`, `lexicons/com/atproto`,
+  `packages/space/src`, and the Spaces handlers under `packages/pds/src/api`
+  do not change.
+
+What moved in this repo: `just reference-pds` builds from the new commit
+(the build steps, the pnpm and Node requirements, and the `packages/dev-env`
+API that `tools/interop/reference/multi-pds.mjs` drives are the same); the
+two lexicons that differ at the pin (the `data` field `description` in
+`space/defs.json` and `space/notifyRepoUpdate.json`) are re-vendored; the
+watch routine follows `main` releases.
+
+Items 5–7 of the entry above were checked at `aff3451`. All three are
+present at the pin, so they are now differences from the target, not
+past-pin deltas. Read from the reference source at `fd0f815`:
+
+1. **`importRepo` republishes policy and member records (open gap).**
+   `importRepo` filters `com.atproto.space.policy` and
+   `com.atproto.memberspace.member` records out of the archive. When the
+   repo is the authority's own, it then writes them again from the active
+   policy that `importSpaceMeta` set, in the same transaction. Custos takes
+   the archive's copies (`space_migration`).
+2. **`submitPlcOperation` KEM rules (partial gap).** The reference has a
+   host setting, `PDS_SPACES_MIGRATION` (`enabled` by default, `disabled`,
+   or `complete`). It says whether the host has published a KEM key for
+   every account it held before Spaces.
+   - `complete`: the operation's `verificationMethods.atproto_kem` must
+     equal the key the host holds. An omitted key is refused with the
+     message `Operation would remove the KEM key`, any other mismatch with
+     `Incorrect KEM key`. Both carry the error name `IncorrectKemKey`. An
+     operation that names a key is also refused when the host holds none.
+   - `enabled` or `disabled`: an operation that names a key is checked the
+     same way. An operation that omits the key is accepted, unless the
+     account's current PLC document publishes a KEM key and that key is the
+     one the host holds. That case is refused (`IncorrectKemKey`,
+     `Operation would remove the KEM key`). The reference reads the current
+     document from PLC for this check. The stated reason is inbound
+     migration from a tool that builds its own operation and so omits the
+     key.
+
+   Custos's `submitPlcOperation` behaves as `complete` does when it holds a
+   key: omitted or different is `IncorrectKemKey`, always with the message
+   `Incorrect KEM key`. It does not have the tolerance for an omitted key
+   whose removal would drop nothing. When Custos holds no key for the
+   account, it accepts an operation that names one, and the reference
+   refuses it.
+3. **`createAccount` KEM error name (naming gap).** For a caller-built
+   genesis operation that names a KEM key the host did not reserve, the
+   reference answers `IncorrectKemKey` (`Unknown KEM key`). Custos refuses
+   the same operation with `InvalidClaim` (`kem::reserved_kem_key_for_op`).
+   An operation that names no key gets a fresh, unpublished key on both.
+4. **Activation KEM check is skipped until the migration is `complete`.**
+   The reference's `assertValidDidDocumentForService` requires the DID
+   document to publish the held KEM key only when `PDS_SPACES_MIGRATION` is
+   `complete` and the host has no entryway. At the previous pin it applied
+   whenever the host held a key. Custos applies it whenever it holds a key
+   (`kem::check_activation_document`), which matches `complete`.
+5. **No Custos change needed.** `describeServer` no longer returns
+   `spacesAlpha`. `notifySpaceUpdate` is not delivered while the authority
+   is taken down or deactivated. `notifyCredentialsRevoked` is rate limited
+   per sender (1500 per hour, 10000 per day, keyed on the service-auth
+   `iss`).
+6. **Reference-PDS internals, no wire effect on Spaces.** The
+   existing-account migration (`spaces-migration/`, four internal
+   `…SpacesMigration` endpoints, a `spacesMigration` object in
+   `/xrpc/_health`) replaces the KEM-key backfill worker. The admin
+   password comparison is constant time. `@atproto/oauth-scopes` and
+   `@atproto/syntax` changed types and argument order only: the `space:`
+   scope grammar and the `at:space/` syntax are the same.
+
+**Interop at the pin.** `just reference-pds smoke` passed on both reference
+PDSes. `just reference-pds spaces` passed all 16 steps in each direction
+(Custos as authority with the reference as member, and the reverse),
+including the migration step in both directions and the MAC vectors
+recomputed by the reference's `@atproto/space`. The run does not show
+difference 1: the scenario compares the repo digest before and after the
+move, and it matched in both directions. The exporting host had published
+the policy and member records from the same configuration, so republishing
+them changes nothing. The reference ran with `PDS_SPACES_MIGRATION`
+at its default, `enabled`, so the `complete` branch of difference 2 was not
+exercised.
+
 ## 1. What the proposal specifies
 
 A second data protocol beside public broadcast, for data with an access
@@ -1112,10 +1206,10 @@ code: the new host's oplog simply starts empty, and a syncer reconnecting with
 a `since` from the old host folds to a set hash the new head does not match —
 already the signal to heal with a full `getRepo`.
 
-**Past the pin (2026-12-04):** the reference's `importRepo` now leaves the
+**Open gap at the pin (2026-12-04):** the reference's `importRepo` leaves the
 archive's policy and member records out and republishes them, in the
 authority's own repo, from what `importSpaceMeta` set. Custos still takes
-them from the archive, as the reference did at `355b733` (§0).
+them from the archive, as the reference did at the previous pin `355b733` (§0).
 
 ### W8. Ops, tooling, product surface (follow-on)
 Rate limiting keyed by space credential; metrics; admin-companion moderation
@@ -1190,9 +1284,9 @@ resident.
   respecified in consecutive weeks and are the least settled parts.
   The 2026-12-01 beta text changes the posture: details may still move, but
   upstream now aims for backwards-compatible changes, and its 2026-12-04
-  delta was clarifications only. The remaining churn risk is that the
-  reference keeps moving on atproto `main` while the pin and this routine's
-  watch target are still the frozen `permissioned-data` branch.
+  delta was clarifications only. The pin and the weekly watch now follow
+  atproto `main` releases (pin `@atproto/pds@0.6.0`), so the remaining churn
+  risk is the distance between the pin and the newest release.
   The 2026-11-27 delta rewrote the space URI syntax everywhere it appears —
   params, token `sub`s, MAC headers, STAR metadata, stored keys — and makes
   old-form tokens and archives fail against upgraded hosts, so the re-pin to
@@ -1201,7 +1295,7 @@ resident.
   Mitigation: re-diff the proposals repo before each implementation slice, and
   interop-test against the hosted alpha PDS + TS SDK continuously.
 - ~~No published test vectors~~ **Resolved**: golden vectors and full test
-  suites ship in `packages/space/src/*.test.ts` on the `permissioned-data` branch.
+  suites ship in `packages/space/src/*.test.ts`.
 - **Per-request KEM MAC** (replaces per-reader commit signing) puts a
   `#atproto_kem` private-key load + ECDH + HMAC on the serving path of every
   commit/record response; cheaper than ECDSA but still needs a key-residency

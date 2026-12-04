@@ -13,8 +13,8 @@
 # Never `latest` or an image tag: the pin is a reference commit, and moving it is a decision.
 set -euo pipefail
 
-PIN=355b73380411a24c751b9896ee9e17f5b593bca7   # atproto permissioned-data, frozen
-BRANCH=permissioned-data
+PIN=fd0f815af7cbbd4db21301449e1036ae70e2c2ce   # the commit TAG names, frozen
+TAG='@atproto/pds@0.6.0'                        # atproto main, the first release with Spaces
 CACHE="${EZPDS_REFERENCE_CACHE:-$HOME/.cache/ezpds/reference-pds}"
 SRC="$CACHE/atproto"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -35,7 +35,7 @@ build() {
   if [ "$(cat "$CACHE/built" 2>/dev/null)" = "$PIN" ] && [ "$(git -C "$SRC" rev-parse HEAD)" = "$PIN" ]; then
     return
   fi
-  git -C "$SRC" cat-file -e "$PIN^{commit}" 2>/dev/null || git -C "$SRC" fetch origin "$BRANCH"
+  git -C "$SRC" cat-file -e "$PIN^{commit}" 2>/dev/null || git -C "$SRC" fetch origin "refs/tags/$TAG"
   git -C "$SRC" checkout -q --detach "$PIN"
   local head
   head="$(git -C "$SRC" rev-parse HEAD)"

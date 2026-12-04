@@ -21,7 +21,7 @@ Provides cryptographic primitives for the ezpds workspace:
   wallet-held key can mint its own migration token for sovereign recovery; and
 - the Spaces (permissioned data) primitives: the LtHash multiset hash over a
   permissioned repo's contents, pinned to the reference golden vectors from the
-  atproto `permissioned-data` branch, plus the MAC stack that authenticates an
+  atproto reference (`packages/space`), plus the MAC stack that authenticates an
   unsigned space commit: HPKE secret export for the per-request MAC key, an
   RFC 9651 structured-field codec, and RFC 9421 signature bases and MACs.
 

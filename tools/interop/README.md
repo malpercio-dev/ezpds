@@ -118,12 +118,14 @@ confirm the migrated account on the new PDS.
 
 ## Reference PDS
 
-The Spaces conformance target is the reference implementation at a frozen commit: atproto
-`permissioned-data` @ `355b73380411a24c751b9896ee9e17f5b593bca7`. `just reference-pds` builds
+The Spaces conformance target is the reference implementation at a frozen commit: the atproto
+release tag `@atproto/pds@0.6.0`, commit `fd0f815af7cbbd4db21301449e1036ae70e2c2ce` on `main`.
+It is the first release that contains Spaces. `just reference-pds` builds
 it **from source** at that commit and runs `packages/dev-env`'s multi-PDS setup through
 `reference/multi-pds.mjs` (see "Why not `bin-multi-pds`" below). It never
-uses `latest` or an image tag. Moving the pin is a decision with its own ticket, so the SHA
-is a constant in `bin/reference-pds`.
+uses `latest` or an image tag, and it checks out the SHA, not the tag name. Moving the pin is
+a decision with its own ticket, so the SHA is a constant in `bin/reference-pds`. Later
+releases (`@atproto/pds@0.6.1` and up) are not the target until an issue moves the pin.
 
 ```sh
 just reference-pds            # build if needed, then serve 2 PDSes + a local PLC (Ctrl-C stops)
@@ -274,7 +276,7 @@ play either role. Imported accounts are marked `kind: foreign` and are never tou
 | Surface | Why |
 |---|---|
 | client attestation (the positive `allowedApps` case, managedspace policies) | the authority resolves the caller's `client_id` **URL** to fetch its JWKS |
-| the alpha `@atproto` TS SDK as a client; the bulletin sample app | ship on atproto's `permissioned-data` branch and move weekly |
+| the alpha `@atproto` TS SDK as a client; the bulletin sample app | the SDK moves with atproto `main`, past the pin; the sample app is not in the atproto repository |
 
 The Friday [alpha-watch routine](../../docs/operations/spaces-alpha-watch-routine.md) tracks
 the spec drift that would invalidate any of this.

@@ -15,8 +15,8 @@
 //! with the MAC profiles. The key is always a P-256 `did:key`, the signature a raw 64-byte
 //! `r‖s`, and either S is accepted (unlike commit and PLC signatures, which are low-S only).
 //!
-//! Behaviour follows the reference (`packages/space/src/http-signature.ts`, atproto
-//! `permissioned-data` branch), whose test cases are ported below.
+//! Behaviour follows the reference (`packages/space/src/http-signature.ts` in atproto),
+//! whose test cases are ported below.
 
 use axum::http::HeaderMap;
 use common::{ApiError, ErrorCode};

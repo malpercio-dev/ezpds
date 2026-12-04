@@ -1,4 +1,4 @@
-// Atproto Spaces checks against the pin (atproto `permissioned-data` @ 355b733).
+// Atproto Spaces checks against the pin (atproto `@atproto/pds@0.6.0` @ fd0f815).
 //
 //   spacesRoundTrip    authority = self, one host: create a space, write/read/list records,
 //                      the account's own sync reads, teardown. Runs against any deployment.
