@@ -12,7 +12,7 @@ use axum::response::{Html, Redirect};
 
 use crate::auth::oauth_response_mode::ResponseMode;
 use common::html::html_escape;
-use custos_core::scope_display::{SpaceDisplay, SpaceDisplayMap};
+use custos_core::scope_display::{AuthorityDisplay, SpaceDisplay, SpaceDisplayMap};
 
 // ── Public rendering functions ────────────────────────────────────────────────
 /// Render the `state` parameter for an authorization response, or nothing at all.
@@ -373,9 +373,16 @@ with all of them.</span></div>\n"
 fn render_space_row(token: &str, display: &SpaceDisplay) -> String {
     let mut detail: Vec<String> = Vec::new();
 
-    detail.push(match (&display.authority_label, display.any_authority) {
+    // The unverified state is said in words, and the DID is on the row in both states: a
+    // handle is a claim the user should be able to check against the identifier it stands for.
+    detail.push(match (&display.authority, display.any_authority) {
         (_, true) => "In spaces under any authority".to_string(),
-        (Some(authority), _) => format!("In spaces under {authority}"),
+        (Some(AuthorityDisplay::Verified { handle, did }), _) => {
+            format!("In spaces under {handle} ({did})")
+        }
+        (Some(AuthorityDisplay::Unverified { did }), _) => {
+            format!("In spaces under an unverified authority ({did}, no verified handle)")
+        }
         (None, _) => "In your own spaces".to_string(),
     });
 
@@ -1021,13 +1028,41 @@ mod tests {
             token.to_string(),
             SpaceDisplay {
                 type_label: "AtmoBoards Forum".to_string(),
-                authority_label: Some("atmoboards.com".to_string()),
+                authority: Some(AuthorityDisplay::Verified {
+                    handle: "atmoboards.com".to_string(),
+                    did: "did:plc:abc123".to_string(),
+                }),
                 ..SpaceDisplay::default()
             },
         )]);
 
         assert!(consent_html(&format!("atproto {token}"), &spaces)
-            .contains("In spaces under atmoboards.com"),);
+            .contains("In spaces under atmoboards.com (did:plc:abc123)"),);
+    }
+
+    /// An authority with no verified handle says so in words and shows its DID.
+    #[test]
+    fn an_unverified_authority_renders_as_unverified_with_its_did() {
+        let token = "space:com.atmoboards.forum?authority=did:plc:abc123";
+        let spaces = SpaceDisplayMap::from([(
+            token.to_string(),
+            SpaceDisplay {
+                type_label: "AtmoBoards Forum".to_string(),
+                authority: Some(AuthorityDisplay::Unverified {
+                    did: "did:plc:abc123".to_string(),
+                }),
+                ..SpaceDisplay::default()
+            },
+        )]);
+
+        let html = consent_html(&format!("atproto {token}"), &spaces);
+        assert!(
+            html.contains(
+                "perm-detail\">In spaces under an unverified authority \
+(did:plc:abc123, no verified handle)"
+            ),
+            "{html}"
+        );
     }
 
     /// Wildcarding both axes must produce a warning the user cannot miss — and one that reads

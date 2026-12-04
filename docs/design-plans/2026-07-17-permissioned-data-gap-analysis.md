@@ -624,12 +624,17 @@ byte-identical, so no golden vector moved.
    (`space_import_repo`, `space_list_spaces`, `space_notify_credentials_revoked`).
 4. **Small normative additions.**
    - A space type declaration's `title` is at most 64 characters (the
-     reference's lexicon-document schema already enforced it at the pin).
-     Custos does not check the length.
+     reference's lexicon-document schema already enforced it at the pin, as
+     a Lexicon `maxLength`, so in UTF-8 bytes). Custos's `scope_display`
+     treats a longer `title` or `title:lang` value as absent and falls back
+     to the next candidate, ending at the raw NSID. It never truncates.
    - Consent: an authority whose handle does not bidirectionally verify
      "should be shown as unverified (e.g. `handle.invalid`), with the DID
-     available to inspect". The previous text said to show the DID itself,
-     which is what Custos does (`scope_display` falls back to the DID).
+     available to inspect". The previous text said to show the DID itself.
+     Custos's `/oauth/authorize` page now names such an authority as
+     unverified in words and shows its DID, and shows the DID beside a
+     verified handle too. The wallet's approval screen resolves no handle,
+     so it shows the DID marked "handle not verified".
    - Migration: the new host reserves the KEM key with
      `com.atproto.server.reserveKemKey` and returns it from
      `getRecommendedDidCredentials` as `verificationMethods.atproto_kem`
@@ -1020,10 +1025,9 @@ rides `subscribeRepos`.
   the DPoP validator or replay store.
 - Consent screen: render space-type `title` (NSID fallback), authority handle
   (bidirectionally verified), wildcard warnings, in the `/oauth/authorize`
-  templates. **Open (2026-12-04):** an authority whose handle does not verify
-  renders as its bare DID (`scope_display`); the beta text asks for an
-  unverified marker with the DID available to inspect. Declaration `title`
-  length (≤ 64) is not checked.
+  templates. An authority whose handle does not verify renders as unverified,
+  with its DID shown. A declaration `title` over 64 UTF-8 bytes is treated as
+  absent.
 
 ### W4. XRPC surface (~27 routes)
 One file per route per the route-isolation rule; queries in `db/`, auth in
