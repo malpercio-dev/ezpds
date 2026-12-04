@@ -34,7 +34,7 @@ criteria: [docs/archive/design-plans/2026-07-12-browser-harness.md](../../docs/a
   `pnpm check:harness-absence` proves it is tree-shaken out of production builds.
 
 **`window.__harness` console API:** `.scenario(name)` (presets: `unpaired`, `single-relay`,
-`multi-relay`, `degraded-health`, `flagged-accounts`; `.scenarios` lists them), `.failNext(command, error)`
+`multi-relay`, `degraded-health`, `flagged-accounts`, `resync-refusals`; `.scenarios` lists them), `.failNext(command, error)`
 (e.g. `window.__harness.failNext('generate_claim_code', { code: 'NOT_PAIRED' })`),
 `.emit(event, payload)` (the root layout's one listener is `notification_route`, a tapped
 operator alert; it re-reads the route via `take_pending_notification_route`, which the fake
@@ -141,7 +141,9 @@ share sheet, and server-side self-revoke (Phase 8). Wired:
   signature is bound to its account; the relay atomically revokes the account's sessions,
   app passwords, OAuth grants/pending codes, and promoted transfer-device tokens — never the
   main password — and reports literal per-family counts as `RevokedCredentials`, a by-value
-  copy of the wire shape pinned by a deserialization test), plus
+  copy of the wire shape pinned by a deserialization test),
+  `resync_account_repo` (a signed `POST /v1/admin/accounts/{did}/resync`, the DID in the
+  *path* like the sweep; returns the relay's `{ did, rev, seq }` receipt as `ResyncedRepo`), plus
   pairing-document mutations (`list_pairings`, `set_active_pairing`, `rename_pairing`). Request
   construction is factored into pure `build_*` fns so a test verifies a built request with
   `crypto::verify_p256_signature` — the relay's own verifier — proving acceptance (and path-binding
@@ -180,6 +182,9 @@ share sheet, and server-side self-revoke (Phase 8). Wired:
   `RELAY_REJECTED` 409, unknown → 404),
   `revoke_account_credentials(pairing_id, did)` (signed account-wide credential sweep; repeat
   sweeps are idempotent 200s of zero counts, unknown DID → `RELAY_REJECTED` 404),
+  `resync_account_repo(pairing_id, did)` (signed `#sync` for the account's repo head; not
+  idempotent; an account that is not active or has no readable head → `RELAY_REJECTED` 409
+  with the relay's reason, unknown DID → 404),
   `get_relay_status(pairing_id)` (signed federation-health read from `GET /v1/admin/relay-status`:
   whether the upstream relay is reachable/crawling us, its cursor, and the signed gap behind our
   head — verdict-free; the ok/warn/behind thresholds live in the pure, unit-tested
@@ -243,9 +248,12 @@ share sheet, and server-side self-revoke (Phase 8). Wired:
   (older relay) reads as `not reported`, never as 0, which is itself a real reading —
   moved here from the moderation screen so a read-only
   inspection task no longer lives on a destructively-framed screen. Pinned to a single pairing
-  at entry (`?server=…&did=…`); nothing here signs — a "Take down or restore" entry point hands
+  at entry (`?server=…&did=…`); a "Take down or restore" entry point hands
   the same pin + DID to Moderation, which pre-fills the lookup field and runs the lookup
-  immediately), **Moderation** (`src/routes/moderation/` — account takedown/restore:
+  immediately. Three repair panels sign from here, each an armed two-tap + biometric-gated
+  action that locks the other two while it writes: email repair, reset-token issuance, and
+  **Repo resync**, which renders the relay's `rev` and `seq` as a fact sheet and the relay's
+  own reason on a 409 refusal), **Moderation** (`src/routes/moderation/` — account takedown/restore:
   DID lookup → status panel → armed two-tap confirmation (the first tap swaps the destructive
   button for a Confirm/Cancel pair restating the relay-confirmed target) → biometric gate →
   signed write. Pinned to a single pairing at entry like Devices; the write always targets the
@@ -268,7 +276,7 @@ share sheet, and server-side self-revoke (Phase 8). Wired:
   post-revoke truth, never an optimistic edit. Reached from Home's Codes button),
   **Audit** (`src/routes/audit/` — the server-wide admin audit log on ONE relay: every
   privileged admin action newest-first — takedowns, credential sweeps, code mints/revokes,
-  device pairings and revocations, transfer cancels, account repairs, crawl requests — each
+  device pairings and revocations, transfer cancels, account repairs, repo resyncs, crawl requests — each
   row a mono action word + `time · actor → subject` line + a tone chip labeled with the
   relay's outcome word (`src/lib/audit.ts`, Functional Core, unit-tested: `chipFor` maps
   destructive actions to the critical tone / restore to safe / everything additive to info,

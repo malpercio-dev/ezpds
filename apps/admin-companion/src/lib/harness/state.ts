@@ -62,6 +62,8 @@ export interface FakeRelay {
   health: ServerHealth;
   /** Per-account takedown state, keyed by DID. */
   takedowns: Record<string, boolean>;
+  /** DIDs of accounts with no readable repo head, which the relay refuses to resync. */
+  headlessDids: string[];
   /**
    * The Atproto Spaces this relay stores something about. Seeded with both kinds, because
    * the difference is what the Spaces screen exists to show: one the relay governs, and one
@@ -403,6 +405,7 @@ export function seedRelay(opts: {
     ],
     health: healthyServer(accountCount, { degraded: opts.degraded, flagged: flaggedCount }),
     takedowns: {},
+    headlessDids: [],
   };
 }
 

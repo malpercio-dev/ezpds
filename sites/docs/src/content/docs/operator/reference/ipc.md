@@ -159,6 +159,7 @@ Source: `apps/admin-companion/src/lib/ipc.ts`
 | `register_for_notifications` | App command |
 | `rename_pairing` | App command |
 | `request_crawl` | App command |
+| `resync_account_repo` | App command |
 | `revoke_account_credentials` | App command |
 | `revoke_admin_device` | App command |
 | `revoke_claim_code` | App command |

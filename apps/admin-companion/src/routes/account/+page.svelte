@@ -7,12 +7,14 @@
     getAccountStorage,
     setAccountEmail,
     issueResetToken,
+    resyncAccountRepo,
     type Pairing,
     type PairingsState,
     type AccountUsage,
     type AccountStorage,
     type RepairedEmail,
     type IssuedResetToken,
+    type ResyncedRepo,
   } from '$lib/ipc';
   import { serverIdentity } from '$lib/server-identity';
   import { formatBytes, formatPct, uploadedBlobsLine } from '$lib/format';
@@ -28,7 +30,7 @@
   import CodeOutput from '$lib/components/ui/CodeOutput.svelte';
 
   // The account-detail screen: inspection and repair for ONE account on ONE relay —
-  // identity facts, usage/storage, email correction, and reset-token issuance. Reached from the accounts
+  // identity facts, usage/storage, email correction, reset-token issuance, and repo resync. Reached from the accounts
   // list (`?server=…&did=…`) and pinned to a single pairing at entry (see
   // $lib/pinned-pairing) like Devices/Moderation. Nothing here signs: destructive work
   // (takedown/restore, credential revocation) lives one hop deeper on the moderation
@@ -51,6 +53,8 @@
   let resetToken = $state<IssuedResetToken | null>(null);
   const emailRepair = createArmedAction();
   const tokenIssue = createArmedAction();
+  let resyncReceipt = $state<ResyncedRepo | null>(null);
+  const resync = createArmedAction();
 
   onMount(async () => {
     const resolved = await loadPinnedPairing(page.url.searchParams);
@@ -110,7 +114,7 @@
     await emailRepair.confirm({
       reason: 'Correct an account email on this server',
       deniedHint: 'Confirm with Face ID to correct this account email.',
-      precondition: () => did === target && normalizedEmail === address && !tokenIssue.writing,
+      precondition: () => did === target && normalizedEmail === address && !tokenIssue.writing && !resync.writing,
       run: async () => {
         repairedEmail = await setAccountEmail(pinned.id, target, address);
       },
@@ -124,9 +128,25 @@
     await tokenIssue.confirm({
       reason: 'Issue a password reset token for an account',
       deniedHint: 'Confirm with Face ID to issue this reset token.',
-      precondition: () => did === target && !emailRepair.writing,
+      precondition: () => did === target && !emailRepair.writing && !resync.writing,
       run: async () => {
         resetToken = await issueResetToken(pinned.id, target);
+      },
+    });
+  }
+
+  async function confirmResync() {
+    if (!pairing || !did) return;
+    const target = did;
+    const pinned = pairing;
+    await resync.confirm({
+      reason: "Emit a #sync for an account's repo on this server",
+      deniedHint: 'Confirm with Face ID to resync this repo.',
+      precondition: () => did === target && !emailRepair.writing && !tokenIssue.writing,
+      run: async () => {
+        // A refusal must not sit beside the receipt of an earlier resync.
+        resyncReceipt = null;
+        resyncReceipt = await resyncAccountRepo(pinned.id, target);
       },
     });
   }
@@ -238,7 +258,7 @@
         error={email !== '' && !emailLooksValid ? 'Enter a complete email address.' : undefined}
       />
       {#if !emailRepair.armed}
-        <Button variant="secondary" disabled={!emailLooksValid || tokenIssue.writing} onclick={armEmailRepair}>Review email change</Button>
+        <Button variant="secondary" disabled={!emailLooksValid || tokenIssue.writing || resync.writing} onclick={armEmailRepair}>Review email change</Button>
       {:else}
         <div class="confirm" role="group" aria-label="Confirm email repair">
           <p class="note">Set <span class="literal">{did}</span> to <span class="literal">{normalizedEmail}</span> and reset confirmation?</p>
@@ -257,7 +277,7 @@
       <span id="reset-token-label" class="label">Credential issuance</span>
       <p class="note">Mint a single-use password-reset token valid for one hour. Deliver it out of band; the operator never chooses or sees the new password. Only an account that already uses a password can be issued one — a passwordless (key-sovereign) account is recovered through its escrowed key share, not a reset.</p>
       {#if !tokenIssue.armed}
-        <Button variant="secondary" disabled={emailRepair.writing} onclick={tokenIssue.arm}>Issue reset token</Button>
+        <Button variant="secondary" disabled={emailRepair.writing || resync.writing} onclick={tokenIssue.arm}>Issue reset token</Button>
       {:else}
         <div class="confirm" role="group" aria-label="Confirm reset token issuance">
           <p class="note">Issue a reset token for <span class="literal">{did}</span>? The issuance is audit-logged, but the plaintext token is not.</p>
@@ -271,6 +291,34 @@
       {/if}
       {#if tokenIssue.error}<ErrorState view={tokenIssue.error} server={identity} onretry={confirmTokenIssue} />{/if}
       {#if tokenIssue.gateHint}<p class="note" role="status">○ {tokenIssue.gateHint}</p>{/if}
+    </section>
+
+    <!-- The server refuses the resync for an account that is not active or has no
+         readable head. This screen holds only the DID, so the note states the rule and
+         the server's own reason renders on a refusal. -->
+    <section class="panel" aria-labelledby="resync-label">
+      <span id="resync-label" class="label">Repo resync</span>
+      <p class="note">Emit one <span class="literal">#sync</span> event for this account's current repo head, so relays and AppViews re-anchor to it. Nothing in the repo or the account changes. The server refuses an account that is deactivated, suspended or taken down, and an account with no readable repo head.</p>
+      {#if !resync.armed}
+        <Button variant="secondary" disabled={emailRepair.writing || tokenIssue.writing} onclick={resync.arm}>{resyncReceipt ? 'Resync repo again' : 'Resync repo'}</Button>
+      {:else}
+        <div class="confirm" role="group" aria-label="Confirm repo resync">
+          <p class="note">Emit a <span class="literal">#sync</span> for <span class="literal">{did}</span> on {identity?.host}? Each confirmed resync appends one firehose event and one audit-log row.</p>
+          <Button variant="primary" loading={resync.writing} onclick={confirmResync}>Confirm repo resync</Button>
+          <Button variant="secondary" disabled={resync.writing} onclick={resync.disarm}>Cancel</Button>
+        </div>
+      {/if}
+      {#if resyncReceipt}
+        <p class="result" role="status">● #sync emitted</p>
+        <dl class="facts">
+          <dt>rev</dt>
+          <dd>{resyncReceipt.rev}</dd>
+          <dt>seq</dt>
+          <dd>{resyncReceipt.seq}</dd>
+        </dl>
+      {/if}
+      {#if resync.error}<ErrorState view={resync.error} server={identity} onretry={confirmResync} />{/if}
+      {#if resync.gateHint}<p class="note" role="status">○ {resync.gateHint}</p>{/if}
     </section>
   {/if}
     {/snippet}

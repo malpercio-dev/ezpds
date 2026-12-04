@@ -30,6 +30,7 @@ export const AUDIT_ACTIONS = [
   'email_updated',
   'reset_token_issued',
   'signing_key_created',
+  'repo_resynced',
 ] as const;
 
 /**

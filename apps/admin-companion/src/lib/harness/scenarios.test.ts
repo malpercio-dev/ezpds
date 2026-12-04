@@ -73,4 +73,43 @@ describe('admin harness scenarios', () => {
       registry.revoke_admin_device({ pairingId: relay.pairingId, deviceId: relay.deviceId })
     ).toThrow();
   });
+
+  it('resync-refusals covers the success and both refusals', () => {
+    const state = scenarios['resync-refusals']();
+    const registry = buildRegistry(state);
+    const relay = state.relays[0];
+    const resync = (did: string) =>
+      registry.resync_account_repo({ pairingId: relay.pairingId, did });
+    const seqBefore = relay.health.firehose.currentSeq;
+
+    expect(resync(relay.accounts[0].did)).toMatchObject({
+      did: relay.accounts[0].did,
+      seq: seqBefore + 1,
+    });
+    expect(relay.auditEvents[0]).toMatchObject({
+      action: 'repo_resynced',
+      subject: relay.accounts[0].did,
+    });
+
+    const refusal = (did: string) => {
+      try {
+        resync(did);
+      } catch (e) {
+        return e;
+      }
+    };
+    expect(refusal(relay.accounts[2].did)).toEqual({
+      code: 'RELAY_REJECTED',
+      status: 409,
+      message: 'account is not active; a #sync would contradict its status',
+    });
+    expect(refusal(relay.accounts[3].did)).toEqual({
+      code: 'RELAY_REJECTED',
+      status: 409,
+      message: 'account has no readable repo head to assert',
+    });
+    // A refusal emits nothing and records nothing.
+    expect(relay.health.firehose.currentSeq).toBe(seqBefore + 1);
+    expect(relay.auditEvents.filter((e) => e.action === 'repo_resynced')).toHaveLength(1);
+  });
 });

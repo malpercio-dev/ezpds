@@ -42,6 +42,7 @@ On the **Account detail** screen (reached by tapping an account in the list):
 - **Issue a password-reset token** — mint a single-use, one-hour reset token for
   out-of-band delivery. This is **refused for a passwordless / key-sovereign
   account**: those recover through their escrowed key share, not a reset.
+- **Resync the repo** — emit one firehose `#sync` event for the account's current repo head, so relays and AppViews re-anchor to it. The console shows the returned `rev` and `seq`. The server **refuses an account that is not active**, and an account with no readable repo head. The console then shows the server's reason.
 
 Both takedown and credential revocation are destructive, so the console arms them
 behind a two-tap confirmation that restates the target, then a biometric gate,

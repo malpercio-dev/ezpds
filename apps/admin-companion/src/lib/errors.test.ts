@@ -189,6 +189,28 @@ describe('describeRelayError', () => {
     expect(message.endsWith('…')).toBe(true);
   });
 
+  it('quotes the reason for a 409 refusal and offers no retry', () => {
+    const refused: RelayClientError = {
+      code: 'RELAY_REJECTED',
+      status: 409,
+      message: 'account is not active; a #sync would contradict its status',
+    };
+    expect(classifyRelayError(refused)).toEqual({
+      status: 'info',
+      chipLabel: 'refused',
+      message:
+        'The relay reported: account is not active; a #sync would contradict its status',
+      recovery: 'none',
+    });
+  });
+
+  it('falls back to a fixed sentence when the relay sent no 409 reason', () => {
+    const blank: RelayClientError = { code: 'RELAY_REJECTED', status: 409, message: '' };
+    expect(describeRelayError(blank)).toBe(
+      'The relay refused the request and gave no reason (HTTP 409).',
+    );
+  });
+
   it('falls back to a fixed sentence when the relay sent no 400 reason', () => {
     const blank: RelayClientError = { code: 'RELAY_REJECTED', status: 400, message: '   ' };
     expect(describeRelayError(blank)).toBe('The relay rejected the request as invalid.');

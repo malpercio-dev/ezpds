@@ -68,6 +68,12 @@ export function classifyRelayError(error: unknown): ErrorView {
       if (e.status === 400) {
         return { status: 'info', chipLabel: 'not applicable', message, recovery: 'none' };
       }
+      // A 409 is a request the relay refused because of the target's current state (a
+      // redeemed code, an account that is not active). `message` carries the relay's own
+      // reason. Repeating the request cannot change the answer, so no retry.
+      if (e.status === 409) {
+        return { status: 'info', chipLabel: 'refused', message, recovery: 'none' };
+      }
       return { status: 'error', chipLabel: 'rejected', message, recovery: 'retry' };
     case 'NO_SUCH_PAIRING':
       // The pairing has been removed (likely on another screen). It may have been
@@ -114,9 +120,15 @@ export function describeRelayError(error: unknown): string {
       // Attributed and length-bounded (ADR-0031 rule 4): a pairing set can include a relay
       // this operator does not run, so its text must never read as the console's own voice,
       // and an HTML error page from something in front of it must not render as a reason.
-      if (e.status === 400) {
+      // A 409 states why the target's current state refuses the request, and renders
+      // under the same rule.
+      if (e.status === 400 || e.status === 409) {
         const reason = e.message?.trim();
-        if (!reason) return 'The relay rejected the request as invalid.';
+        if (!reason) {
+          return e.status === 400
+            ? 'The relay rejected the request as invalid.'
+            : 'The relay refused the request and gave no reason (HTTP 409).';
+        }
         const quoted =
           reason.length > MAX_QUOTED_RELAY_TEXT
             ? `${reason.slice(0, MAX_QUOTED_RELAY_TEXT)}…`

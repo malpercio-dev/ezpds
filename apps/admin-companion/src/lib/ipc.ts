@@ -793,6 +793,27 @@ export function revokeAccountCredentials(
   return invoke<RevokedCredentials>('revoke_account_credentials', { pairingId, did });
 }
 
+/** The relay's receipt for one emitted `#sync` — returned by {@link resyncAccountRepo}. */
+export interface ResyncedRepo {
+  did: string;
+  /** The revision of the repo head the `#sync` asserts. */
+  rev: string;
+  /** The firehose sequence number of the emitted `#sync`. */
+  seq: number;
+}
+
+/**
+ * Emit one firehose `#sync` for an account's current repo head on the given pairing's
+ * relay, so relays and AppViews re-anchor to the repo. Changes nothing in the repo or
+ * the account. Not idempotent: every accepted call appends one `#sync` and one
+ * `repo_resynced` audit row. An account that is not active, or that has no readable
+ * repo head, is `RELAY_REJECTED` with status 409 and the relay's reason as `message`.
+ * An unknown DID is status 404. This signs — callers must run the biometric gate first.
+ */
+export function resyncAccountRepo(pairingId: string, did: string): Promise<ResyncedRepo> {
+  return invoke<ResyncedRepo>('resync_account_repo', { pairingId, did });
+}
+
 export interface RepairedEmail {
   did: string;
   email: string;
