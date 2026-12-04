@@ -52,7 +52,9 @@
 //! admin takedowns, deriving `active`/`status` from the account's full lifecycle — clearing a
 //! takedown on a still-suspended account reports `suspended`. `importRepo` emits nothing: a
 //! migrated repo's head assertion rides the `activateAccount` that follows it in the migration
-//! sequence. `emit_identity` serves the handle routes and `refreshIdentity`. All frame kinds
+//! sequence. The operator resync (`POST /v1/admin/accounts/{id}/resync`) stages a standalone
+//! `#sync` for an active account's head with its audit row ([`EmitGuard::stage_sync`]).
+//! `emit_identity` serves the handle routes and `refreshIdentity`. All frame kinds
 //! share the one sequencer, so lifecycle frames are ordered relative to commits.
 //!
 //! **Module layout.** [`events`] holds the wire-facing event model (types + DAG-CBOR stored
@@ -643,6 +645,68 @@ impl<'f> EmitGuard<'f> {
             status,
             _guard: self,
         })
+    }
+
+    /// Stage a standalone `#sync` event's row into the caller's already-open transaction (see
+    /// [`stage_commit`](Self::stage_commit) for the pattern). For a head assertion that must
+    /// commit together with another row and has no `#commit` or `#account` to chain onto.
+    pub async fn stage_sync(
+        self,
+        tx: &mut Transaction<'_, Sqlite>,
+        input: SyncInput,
+    ) -> Result<PendingSync<'f>, FirehoseError> {
+        validate_sync_blocks(&input.blocks)?;
+        let firehose = self.firehose;
+        let time = now_rfc3339();
+        let blob = {
+            let stored = StoredSyncRef {
+                did: &input.did,
+                time: &time,
+                rev: &input.rev,
+                blocks: &input.blocks,
+            };
+            serde_ipld_dagcbor::to_vec(&stored).map_err(|e| FirehoseError::Encode(e.to_string()))?
+        };
+        let seq = firehose
+            .insert_at_frontier(&mut *tx, &input.did, "sync", &blob, &time)
+            .await?;
+
+        Ok(PendingSync {
+            firehose,
+            seq,
+            time,
+            input,
+            _guard: self,
+        })
+    }
+}
+
+/// The standalone `#sync` analogue of [`PendingCommit`] — see its docs for the commit/finish
+/// contract.
+#[must_use = "a staged sync event does nothing until the caller commits its transaction and calls `finish`"]
+pub struct PendingSync<'f> {
+    firehose: &'f Firehose,
+    seq: u64,
+    time: String,
+    input: SyncInput,
+    _guard: EmitGuard<'f>,
+}
+
+impl PendingSync<'_> {
+    /// Confirm the event: advance the sequence counter and broadcast it to live subscribers.
+    /// Returns the event's `seq`. Call this only after the caller's transaction has committed
+    /// successfully (see [`PendingCommit::finish`]).
+    pub fn finish(self) -> u64 {
+        self.firehose.last_seq.store(self.seq, Ordering::Release);
+        let event = FirehoseEvent::Sync(Arc::new(SyncEvent {
+            seq: self.seq,
+            time: self.time,
+            did: self.input.did,
+            rev: self.input.rev,
+            blocks: self.input.blocks,
+        }));
+        self.firehose.broadcast(event);
+        self.seq
     }
 }
 

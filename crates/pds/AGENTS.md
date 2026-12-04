@@ -38,7 +38,7 @@ src/
   notifications.rs — sending side: pad + HPKE-seal one payload per registered device and enqueue; `RelayNotifier` is the `custos_core::notify::Notifier` features push through, `notify_admin_devices` the operator channel; inert when `[notifications] relay` is unset — see module doc
   record_write.rs  — the one authorized, locked repo write (`authorize` → `Authorized::lock` → `LockedRepo`) every `com.atproto.repo.*` writer opens through, the create/put body, firehose commit emission + post-commit block GC (one reachability walk per commit); every commit passes the MST integrity check (new head's key count vs the maintained `accounts.record_count` witness, V068) before the CAS — see module doc
   record_write_sequence_test.rs — the opening-sequence tests: the helper, plus one table over the four write routes (lock wait, inactive refused, owner mismatch refused)
-  repo_rev.rs      — shared `read_repo_rev`, homed beside `record_write.rs` so the public sync endpoints share it without a route-to-route import
+  repo_rev.rs      — shared `read_repo_rev` and `build_head_sync` (the `#sync` head assertion), homed beside `record_write.rs` so the public sync endpoints share it without a route-to-route import
   account_delete.rs— shared permanent account-deletion transaction (FK-ordered child tables, blob-file reclamation, `#account` deleted frame), used by deleteAccount and the reaper — see module doc
   account_genesis.rs— the steps the two account-genesis transactions (`create_did.rs`, `create_account_xrpc.rs`) share: the `accounts` row, the genesis blocks + staged `#commit`/`#sync`, and the post-commit announce. Deliberately not one merged promotion — the module doc says what differs around it
   account_reaper.rs— periodic sweep permanently deleting deactivated accounts past `deleteAfter`
@@ -165,6 +165,7 @@ the rest. The OAuth endpoints live in [`custos-oauth`](../custos-oauth/AGENTS.md
 | `admin_health.rs` | `GET /v1/admin/health` — literal server-health readout (the JSON counterpart of `/metrics`), no ok/warn verdicts; admin-authed — see module doc |
 | `admin_revoke_credentials.rs` | `POST /v1/admin/accounts/{id}/revoke-credentials` — operator kill-switch: one-transaction credential sweep with per-family counts; admin-authed — see module doc |
 | `admin_account_repair.rs` | `POST /v1/admin/accounts/{id}/email` + `.../reset-token` — operator account-repair pair; reset tokens refused for passwordless accounts — see module doc |
+| `admin_resync_repo.rs` | `POST /v1/admin/accounts/{id}/resync` — emit one `#sync` for an active account's repo head so firehose consumers re-anchor; refusals in the module doc; admin-authed |
 | `admin_audit.rs` | `GET /v1/admin/audit` — the server-wide admin audit log, newest first, attributed per credential; admin-authed; filters, writer inventory, and logging rules in the module doc |
 | `admin_transfers.rs` | `GET /v1/admin/transfers` + `POST /v1/admin/transfers/{id}/cancel` — in-flight device-transfer visibility and interruption; the 6-char code is never returned (it is a live account-takeover credential) — see module doc |
 | `waitlist_signup.rs` | `POST /waitlist` — public CORS'd interest signup, 404 unless `[waitlist] enabled`; handle validated but never resolved — see module doc |

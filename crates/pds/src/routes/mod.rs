@@ -8,6 +8,7 @@ pub mod admin_health;
 pub mod admin_list_accounts;
 pub mod admin_notifications;
 pub mod admin_recovery_releases;
+pub mod admin_resync_repo;
 pub mod admin_revoke_credentials;
 mod admin_subject_defs;
 pub mod admin_transfers;
