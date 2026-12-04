@@ -220,3 +220,24 @@ test('REGRESSION: the token response returns the scope as the client spelled it'
   assert.equal(rotated.final.status, 200, `refresh must succeed: ${rotated.final.text}`);
   assert.equal(rotated.final.json.scope, requested, 'a refresh must keep the same spelling');
 });
+
+test('REGRESSION: a space scope granted for `self` names the account in the token response', async () => {
+  // A client cannot name the user's DID before sign-in, so it asks for `authority=self` and
+  // reads the DID out of the granted scope. The reference authorization server answers with the
+  // canonical token naming the account. This server answered `authority=self` (or left the
+  // parameter out), so a client that looked for the DID concluded it had no access to the
+  // user's spaces and abandoned the session straight after the token response.
+  const space = (authority: string, collections: string[]) =>
+    `space:com.example.mailbox?authority=${authority}&skey=primary` +
+    collections.map((c) => `&collection=${c}`).join('') +
+    '&action=read&action=create';
+  const requested = `atproto ${space('self', ['com.example.b', 'com.example.a'])}`;
+  const expected = `atproto ${space(fixture.account.did, ['com.example.a', 'com.example.b'])}`;
+
+  const session = await login(fixture, client, metadata, { scope: requested });
+  assert.equal(session.tokenResponse.scope, expected);
+
+  const rotated = await refresh(session.key, session.refreshToken);
+  assert.equal(rotated.final.status, 200, `refresh must succeed: ${rotated.final.text}`);
+  assert.equal(rotated.final.json.scope, expected, 'a refresh must name the account too');
+});

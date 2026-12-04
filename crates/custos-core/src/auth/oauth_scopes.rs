@@ -755,8 +755,28 @@ fn parse_space_grant(syntax: &ScopeSyntax) -> Option<SpaceGrant> {
 }
 
 fn normalize_space(syntax: &ScopeSyntax) -> Option<String> {
-    let grant = parse_space_grant(syntax)?;
+    Some(format_space_grant(parse_space_grant(syntax)?))
+}
 
+/// A `space:` token for the token response's `scope`, with a `self` authority resolved to the
+/// account that granted it: `authority=<did>` in canonical form, as the reference authorization
+/// server issues it. `None` for any other token, which is returned as it stands. A client
+/// cannot name the user's DID before sign-in, so it asks for `self` and looks for the DID in
+/// the answer.
+pub fn resolve_space_self_authority(token: &str, did: &common::Did) -> Option<String> {
+    let syntax = ScopeSyntax::parse(token);
+    if syntax.prefix != "space" {
+        return None;
+    }
+    let mut grant = parse_space_grant(&syntax)?;
+    if grant.authority != "self" {
+        return None;
+    }
+    grant.authority = did.to_string();
+    Some(format_space_grant(grant))
+}
+
+fn format_space_grant(grant: SpaceGrant) -> String {
     // Param order mirrors the reference parser's schema order, and every param equal to its
     // default is omitted, so two spellings of the same grant land on one canonical string.
     let mut params: Vec<(String, String)> = Vec::new();
@@ -783,7 +803,7 @@ fn normalize_space(syntax: &ScopeSyntax) -> Option<String> {
         params.push(("manage".to_string(), m.clone()));
     }
 
-    Some(format_scope("space", Some(&grant.space_type), &params))
+    format_scope("space", Some(&grant.space_type), &params)
 }
 
 fn normalize_include(syntax: &ScopeSyntax) -> Option<String> {
@@ -1953,6 +1973,32 @@ mod tests {
             "atproto repo:app.bsky.feed.post repo:app.bsky.feed.like"
         );
         assert_eq!(respell_granted_scope("", granted), granted);
+    }
+
+    #[test]
+    fn a_self_authority_space_token_resolves_to_the_account_in_canonical_form() {
+        let did = common::Did::parse("did:plc:abc234567abc234567abc234").unwrap();
+        // Explicit `self`, the default left out, and the client's own collection order all
+        // resolve to one string: the canonical grant naming the account.
+        let resolved = "space:email.atmos.mailbox?authority=did:plc:abc234567abc234567abc234\
+            &skey=primary&collection=email.atmos.folderRevision&collection=email.atmos.message\
+            &action=read&action=create&manage=create";
+        for token in [
+            "space:email.atmos.mailbox?authority=self&skey=primary\
+             &collection=email.atmos.message&collection=email.atmos.folderRevision\
+             &action=read&action=create&manage=create",
+            "space:email.atmos.mailbox?skey=primary&collection=email.atmos.folderRevision\
+             &collection=email.atmos.message&action=read&action=create&manage=create",
+        ] {
+            assert_eq!(
+                resolve_space_self_authority(token, &did).as_deref(),
+                Some(resolved)
+            );
+        }
+        // A named authority, a wildcard, and a non-space token are not this function's to change.
+        for token in [resolved, "space:email.atmos.mailbox?authority=*", "atproto"] {
+            assert_eq!(resolve_space_self_authority(token, &did), None, "{token}");
+        }
     }
 
     // ── include ───────────────────────────────────────────────────────────────
