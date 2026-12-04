@@ -203,7 +203,7 @@ the rest. The OAuth endpoints live in [`custos-oauth`](../custos-oauth/AGENTS.md
 | `get_recommended_did_credentials.rs` | `GET /xrpc/com.atproto.identity.getRecommendedDidCredentials` — the PLC-op fields this PDS recommends (ADR-0002) — see module doc |
 | `request_plc_operation_signature.rs` | `POST …identity.requestPlcOperationSignature` — mint the `signPlcOperation` email token (interop path); the shared `ensure_did_plc` guard is documented here |
 | `sign_plc_operation.rs` | `POST …identity.signPlcOperation` — two-factor PDS-signed repoint op, returned unsubmitted (interop, ADR-0002) — see module doc |
-| `submit_plc_operation.rs` | `POST …identity.submitPlcOperation` — verify (current rotation key + `prev` chain) then submit to plc.directory and refresh the cached doc — see module doc |
+| `submit_plc_operation.rs` | `POST …identity.submitPlcOperation` — verify (current rotation key + `prev` chain + the held KEM key stays published) then submit to plc.directory and refresh the cached doc — see module doc |
 | `claim_codes.rs` | `POST/GET /v1/accounts/claim-codes` + `POST …/revoke` — claim-code mint, inventory, and revoke; admin-authed; status derivation in the module doc |
 | `standard_signup.rs` | the standard-signup interop NSIDs (`createInviteCode(s)`, `getAccountInviteCodes`, `temp.checkHandleAvailability`, `temp.checkSignupQueue`) mapped onto claim-code primitives; each NSID's quirks in the module doc |
 | `get_pds_signing_key.rs` | `GET /v1/pds/keys` (deprecated alias: `GET /v1/relay/keys`) |

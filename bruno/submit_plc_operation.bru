@@ -31,7 +31,8 @@ docs {
   POSTs its operations to plc.directory directly.
 
   Before submitting, the operation must be signed by one of the DID's CURRENT rotation keys
-  (fetched from plc.directory) and must chain onto the current head via `prev`. After a
+  (fetched from plc.directory) and must chain onto the current head via `prev`. If the
+  account holds a Spaces KEM key, `verificationMethods.atproto_kem` must name that key. After a
   successful submit the locally-cached DID document is refreshed. Set `operation` to the
   object returned by `signPlcOperation`.
 
@@ -40,5 +41,6 @@ docs {
   Errors:
   - 401 INVALID_TOKEN: missing, expired, or wrong-scope token
   - 400 INVALID_REQUEST: operation is unsigned by a current rotation key, or prev mismatch
+  - 400 IncorrectKemKey: operation omits or replaces the account's Spaces KEM key
   - 502 PLC_DIRECTORY_ERROR: plc.directory unreachable or rejected the operation
 }
