@@ -25,7 +25,9 @@ exist only here.
 
 ## Contracts
 
-- **Guarantees**: the pool uses WAL journal mode and one connection. The `schema_migrations`
+- **Guarantees**: the pool uses WAL journal mode and one connection. A connection released while
+  sqlx still counts an open transaction is closed and replaced (see `open_pool`), so a
+  transaction SQLite ended by itself, as on `SQLITE_FULL`, cannot poison later writes. The `schema_migrations`
   bootstrap DDL runs outside any transaction; every pending migration and its bookkeeping
   insert run in one transaction per call, so a failed commit applies nothing and the call is
   safe to re-run.
