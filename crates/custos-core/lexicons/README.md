@@ -10,8 +10,7 @@ layer, MM-398 for the response-output layer, MM-399 for the `validate`-flag reco
 - **Pinned at:** tag `@atproto/pds@0.5.18` (retrieved 2026-07-16; the `app.bsky.*` record set
   2026-07-17; the query-params (`type: "query"`) set 2026-07-17). The
   Atproto Spaces set (`com.atproto.{space,memberspace,managedspace,personalspace}.*`) is pinned
-  separately, to a `permissioned-data` commit
-  SHA — see the Atproto Spaces scope entry below.
+  separately, to commit SHAs — see the Atproto Spaces scope entry below.
 - **Scope:**
   - **Input procedures:** the `com.atproto.*` documents needed by the natively-handled JSON-input
     procedures (plus the documents their input refs reach: `com.atproto.admin.defs`,
@@ -55,20 +54,22 @@ layer, MM-398 for the response-output layer, MM-399 for the `validate`-flag reco
     `memberspace.defs`, and the three baseline policies their `policy` union reaches;
     `managedspace.checkAccess` is vendored for byte-parity but served by a managing app, not the
     PDS).
-    These are pinned to commits of the `permissioned-data` branch, not the `@atproto/pds` tag
-    the rest of this list follows — the alpha ships no tag carrying them. A branch name is not a
-    pin: it moves, and the byte-identity claim below is only auditable against a fixed revision,
-    so re-fetch each file at its SHA (substitute it for the tag in the `curl` below). The set
-    is split across two pins while the routes catch up:
+    These are pinned to commits of their own, not the `@atproto/pds@0.5.18` tag the rest of
+    this list follows, which predates Spaces. The byte-identity claim below is only auditable
+    against a fixed revision, so re-fetch each file at its SHA (substitute it for the tag in the
+    `curl` below). The set is split across two pins while the routes catch up:
     - **`619c6e8556db7dd37bb7df1d92a5eae83da8d8b0`** (2026-10-20): every document above —
       the ones live routes validate against, including the ones upstream has since deleted.
       Twelve of them changed shape by the frozen pin; seven still wait here
       (`com.atproto.space.{applyWrites,createRecord,deleteRecord,getBlob,listBlobs,
-      listRecords,putRecord}`). Each is re-vendored from `355b733` by the change that moves its
+      listRecords,putRecord}`). Each is re-vendored from `fd0f815` by the change that moves its
       route to the new shape, and a deleted one is removed together with its route (the
       `com.atproto.simplespace.*` set already has been).
-    - **`355b73380411a24c751b9896ee9e17f5b593bca7`** (the frozen pin, 2026-11-25): the
-      documents first vendored at its predecessor `047d603`, byte-identical at this one —
+    - **`fd0f815af7cbbd4db21301449e1036ae70e2c2ce`** (the frozen pin, 2026-11-30: the release
+      tag `@atproto/pds@0.6.0` on atproto `main`, the first release with Spaces): the
+      documents vendored at its predecessors on the `permissioned-data` branch (`047d603`,
+      then `355b733`), byte-identical at this one except a `description` added to the `data`
+      field of `space.defs` and `space.notifyRepoUpdate` —
       `com.atproto.space.{authorizeSpaceSync,clearRecords,
       confirmRegistration,createSpace,deleteSpace,exportSpaceMeta,getSpace,importRepo,
       importSpaceMeta,listWriters,notifyCredentialsRevoked,notifyRepoUpdate,notifySpaceUpdate,
@@ -101,12 +102,12 @@ layer, MM-398 for the response-output layer, MM-399 for the `validate`-flag reco
      "https://raw.githubusercontent.com/bluesky-social/atproto/refs/tags/%40atproto/pds%400.5.18/lexicons/com/atproto/server/example.json"
    ```
 
-   For the branch-pinned Atproto Spaces set, substitute the commit SHA for
+   For the SHA-pinned Atproto Spaces set, substitute the commit SHA for
    the `refs/tags/...` path segment:
 
    ```sh
    curl -o com/atproto/space/example.json \
-     "https://raw.githubusercontent.com/bluesky-social/atproto/355b73380411a24c751b9896ee9e17f5b593bca7/lexicons/com/atproto/space/example.json"
+     "https://raw.githubusercontent.com/bluesky-social/atproto/fd0f815af7cbbd4db21301449e1036ae70e2c2ce/lexicons/com/atproto/space/example.json"
    ```
 
 2. Add it to `LEXICON_SOURCES` in `crates/custos-core/src/lexicon/mod.rs` (also vendor anything its
@@ -119,7 +120,7 @@ layer, MM-398 for the response-output layer, MM-399 for the `validate`-flag reco
    (`tools/lexgen/types/`); `just lexgen-check` fails CI if you skip it, and a renamed field
    then fails `pnpm check` in `tools/mcp` at every call site that used it.
 5. When updating the pin, update the tag — or, for the Atproto Spaces set, the
-   `permissioned-data` commit SHA — in this README and in the `curl` example.
+   commit SHA — in this README and in the `curl` example.
 
 Do not hand-edit the JSON files: they must stay byte-identical to upstream so validation parity
 is auditable by diff.

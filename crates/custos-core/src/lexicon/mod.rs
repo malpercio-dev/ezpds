@@ -113,7 +113,7 @@ static LEXICON_SOURCES: &[&str] = &[
     include_str!("../../lexicons/com/atproto/server/revokeAppPassword.json"),
     include_str!("../../lexicons/com/atproto/server/updateEmail.json"),
     // Atproto Spaces (proposal 0016) token-flow documents: `authorizeSpaceSync` (JSON-input
-    // procedure) and `getDelegationToken` (query) — from the `permissioned-data` branch, like
+    // procedure) and `getDelegationToken` (query) — pinned to a commit of their own, like
     // the record documents below (see the README's "Atproto Spaces" note).
     include_str!("../../lexicons/com/atproto/space/authorizeSpaceSync.json"),
     include_str!("../../lexicons/com/atproto/space/getDelegationToken.json"),
@@ -140,9 +140,9 @@ static LEXICON_SOURCES: &[&str] = &[
     // validation roots, so `check_refs` requires them.
     include_str!("../../lexicons/com/atproto/identity/defs.json"),
     include_str!("../../lexicons/com/atproto/repo/defs.json"),
-    // Atproto Spaces (`com.atproto.space.*`), the permissioned-data surface. Pinned to the
-    // `permissioned-data` branch rather than the `@atproto/pds` tag the rest of this list
-    // follows — the alpha ships no tag carrying them (see the README).
+    // Atproto Spaces (`com.atproto.space.*`), the permissioned-data surface. Pinned to
+    // commits of their own, not the `@atproto/pds` tag the rest of this list follows (see
+    // the README).
     include_str!("../../lexicons/com/atproto/space/applyWrites.json"),
     include_str!("../../lexicons/com/atproto/space/createRecord.json"),
     include_str!("../../lexicons/com/atproto/space/defs.json"),

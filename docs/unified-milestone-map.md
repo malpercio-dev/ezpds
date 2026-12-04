@@ -310,8 +310,8 @@ a space route means the flag is unset rather than a defect.
 | Space repo migration | `space.exportSpaceMeta` → `importSpaceMeta`, then `space.getRepo` → `importRepo` (STAR archives, as the reference) | this repo |
 | Operator surface | Capability entry in `describeServer`, sweep health, operator docs | this repo |
 
-**Upstream risk:** the Spaces alpha is pre-1.0 and still promises breaking changes. The lexicons are
-vendored at a pinned `permissioned-data` commit and re-diffed weekly by the
+**Upstream risk:** Spaces is in beta, and upstream aims for backwards-compatible changes. The lexicons are
+vendored at pinned atproto commits and re-diffed weekly by the
 [spaces-alpha-watch routine](operations/spaces-alpha-watch-routine.md).
 
 **Deferred (tracked, not shipped):**

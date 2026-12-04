@@ -1,6 +1,6 @@
 // Spaces (permissioned data) crypto primitives: the LtHash multiset hash that
 // digests a permissioned repo's contents. Pinned to the reference golden
-// vectors from the atproto `permissioned-data` branch (`packages/space/tests/`).
+// vectors from the atproto reference (`packages/space/src/lthash.test.ts`).
 // A space commit is not signed: the repo host authenticates it to a syncer with
 // a MAC (`crate::http_signature`).
 
