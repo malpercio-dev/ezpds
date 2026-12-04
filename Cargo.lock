@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "admin-companion"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "base64 0.21.7",
  "block2",
@@ -875,7 +875,7 @@ dependencies = [
 
 [[package]]
 name = "ceremony-journal"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "tokio",
 ]
@@ -1087,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "common"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "axum",
  "base64 0.21.7",
@@ -1311,7 +1311,7 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crypto"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.21.7",
@@ -1485,7 +1485,7 @@ dependencies = [
 
 [[package]]
 name = "custos-agents"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1518,7 +1518,7 @@ dependencies = [
 
 [[package]]
 name = "custos-blobs"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "atrium-repo",
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "custos-client"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "base64 0.21.7",
  "crypto",
@@ -1572,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "custos-core"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1621,7 +1621,7 @@ dependencies = [
 
 [[package]]
 name = "custos-db"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "atrium-repo",
  "chrono",
@@ -1640,7 +1640,7 @@ dependencies = [
 
 [[package]]
 name = "custos-firehose"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "atrium-repo",
@@ -1667,7 +1667,7 @@ dependencies = [
 
 [[package]]
 name = "custos-oauth"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "axum",
  "base64 0.21.7",
@@ -1696,7 +1696,7 @@ dependencies = [
 
 [[package]]
 name = "custos-spaces"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -3500,7 +3500,7 @@ checksum = "dfdd7caa900436d8f13b2346fe10257e0c05c1f1f9e351f4f5d57c03bd5f45da"
 
 [[package]]
 name = "identity-wallet"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "base64 0.21.7",
  "block2",
@@ -3637,7 +3637,7 @@ dependencies = [
 
 [[package]]
 name = "ios-device-key"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "crypto",
  "multibase",
@@ -4745,7 +4745,7 @@ dependencies = [
 
 [[package]]
 name = "notify-relay"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -5128,7 +5128,7 @@ dependencies = [
 
 [[package]]
 name = "obsign-core"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "base64 0.21.7",
  "ceremony-journal",
@@ -5162,7 +5162,7 @@ dependencies = [
 
 [[package]]
 name = "obsign-platform-ios"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "block2",
  "objc2",
@@ -5423,7 +5423,7 @@ dependencies = [
 
 [[package]]
 name = "pds"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "argon2",
@@ -6402,7 +6402,7 @@ dependencies = [
 
 [[package]]
 name = "repo-engine"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "atrium-api",
  "atrium-repo",
