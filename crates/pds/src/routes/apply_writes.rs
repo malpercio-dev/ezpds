@@ -780,6 +780,100 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn delete_commit_frame_carries_the_unchanged_nodes_its_inversion_reads() {
+        // Two records: `low` on MST layer 0 and, after it, `high` on a layer above. Deleting
+        // `high` leaves `low`'s node untouched, and that node becomes the new MST root. It is not
+        // a new block, yet a consumer undoing the delete has to read it.
+        use custos_core::firehose::FirehoseEvent;
+
+        let layer = |rkey: &str| {
+            repo_engine::mst::leading_zero_bitpairs(format!("app.bsky.feed.post/{rkey}").as_bytes())
+        };
+        let rkeys: Vec<String> = (0..200).map(|i| format!("k{i:03}")).collect();
+        let at = rkeys
+            .iter()
+            .position(|r| layer(r) >= 1 && r != "k000")
+            .unwrap();
+        let high = &rkeys[at];
+        let low = rkeys[..at].iter().find(|r| layer(r) == 0).unwrap();
+
+        let (state, did) = setup().await;
+        let token = access_jwt(&state.jwt_secret, &did);
+        let db = state.db.clone();
+        let firehose = state.firehose.clone();
+        let app = crate::app::app(state);
+        let seed = serde_json::json!({
+            "repo": did,
+            "writes": [create_item(low, "low"), create_item(high, "high")],
+        });
+        let r = app
+            .clone()
+            .oneshot(apply_req(seed, Some(&token)))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+
+        let mut rx = firehose.subscribe();
+        let body = serde_json::json!({
+            "repo": did,
+            "writes": [{
+                "$type": "com.atproto.repo.applyWrites#delete",
+                "collection": "app.bsky.feed.post",
+                "rkey": high,
+            }],
+        });
+        let resp = app.oneshot(apply_req(body, Some(&token))).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let FirehoseEvent::Commit(event) = rx.try_recv().expect("the delete emits a commit") else {
+            panic!("expected a #commit event");
+        };
+
+        // Undo the delete with nothing but the frame's CAR.
+        let commit: repo_engine::Cid = event.commit.parse().unwrap();
+        let mut car =
+            atrium_repo::blockstore::CarStore::open(std::io::Cursor::new(event.blocks.clone()))
+                .await
+                .unwrap();
+        let new_data = repo_engine::Repository::open(&mut car, commit)
+            .await
+            .unwrap()
+            .commit()
+            .data();
+        let mut tree = repo_engine::Tree::open(&mut car, new_data);
+        let prev = event.ops[0].prev.as_deref().unwrap().parse().unwrap();
+        tree.add(&event.ops[0].path(), prev)
+            .await
+            .expect("the frame must hold every node the re-add reads");
+        assert_eq!(Some(tree.root().to_string()), event.prev_data);
+
+        // Cursor replay serves the same bytes.
+        let rows = custos_db::firehose_seq::events_in_range(&db, event.seq - 1, event.seq, 1)
+            .await
+            .unwrap();
+        let stored = custos_core::firehose::decode_stored_event(
+            event.seq,
+            &rows[0].event_type,
+            &rows[0].event,
+        )
+        .unwrap();
+        let FirehoseEvent::Commit(stored) = stored else {
+            panic!("expected a stored #commit event");
+        };
+        assert_eq!(stored.blocks, event.blocks);
+
+        // The carried-over root is in the frame but is not one of this commit's new blocks, so a
+        // `getRepo?since` delta must not attribute it to this revision.
+        let root_rev: Option<String> =
+            sqlx::query_scalar("SELECT rev FROM block_owners WHERE account_did = ? AND cid = ?")
+                .bind(&did)
+                .bind(new_data.to_string())
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_ne!(root_rev.as_deref(), Some(event.rev.as_str()));
+    }
+
+    #[tokio::test]
     async fn apply_writes_skips_noop_delete_of_absent_record() {
         // A delete of a never-existing record mutated nothing, so it must NOT appear as a
         // `#repoOp` (a delete frame with a null `prev` is not inductively validatable by a Sync

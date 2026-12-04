@@ -3,7 +3,7 @@
 // Exports a repository as a CARv1 file for com.atproto.sync.getRepo, and computes
 // the set of blocks reachable from a root commit (used by CAR export and block GC).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
 use atrium_repo::blockstore::{AsyncBlockStoreRead, AsyncBlockStoreWrite, CarStore, SHA2_256};
@@ -65,13 +65,11 @@ where
     build_car(store, root_cid, reachable).await
 }
 
-/// Export the blocks introduced by a single commit as a CARv1 file.
+/// Export a single commit as the CARv1 file the firehose attaches to its `#commit` frame.
 ///
-/// Computes the set difference `reachable(new_root) − reachable(prev_root)` — i.e. the
-/// commit block, any MST nodes the write rewrote, and any newly created record blocks —
-/// and packages them into a CAR whose declared root is the new commit. This is the
-/// `blocks` payload the ATProto firehose attaches to a `#commit` frame, so downstream
-/// consumers (a BGS/relay) can apply the diff without re-fetching the whole repo.
+/// Computes the blocks the commit introduced (`reachable(new_root) − reachable(prev_root)`) and
+/// hands them to [`build_commit_car`] with `op_keys`, the MST key of every record the commit
+/// created, updated, or deleted.
 ///
 /// `prev_root` is `None` only for a repo's first commit (genesis), where every reachable
 /// block is new. Both roots' block sets must still be present in `store` — call this
@@ -80,12 +78,165 @@ pub async fn export_commit_blocks_car<S>(
     store: &mut S,
     prev_root: Option<Cid>,
     new_root: Cid,
+    op_keys: &[impl AsRef<str>],
 ) -> Result<Vec<u8>, CarExportError>
 where
     S: AsyncBlockStoreRead,
 {
-    let diff = collect_commit_diff_cids(&mut *store, prev_root, new_root).await?;
-    build_car(store, new_root, diff).await
+    let added = collect_commit_diff_cids(&mut *store, prev_root, new_root).await?;
+    build_commit_car(store, new_root, added, op_keys).await
+}
+
+/// Build the CARv1 file for a `#commit` frame: the blocks the commit introduced (`added`, from
+/// [`collect_commit_diff`]) plus the covering proof of every key in `op_keys`.
+///
+/// A consumer verifies a `#commit` by undoing each op against the new MST and comparing the result
+/// with `prevData`, reading nothing but this CAR. Undoing an op can read MST nodes the commit left
+/// unchanged, for example the subtree beside a deleted key, which the re-added key must split.
+/// The covering proof supplies them. It is the reference PDS's `MST.getCoveringProof`, taken on
+/// the new tree for every op: the node path to the key (or to where the key would sit), plus the
+/// paths to the leaves directly before and after it. The record block of a key that is present is
+/// included too, because a created record whose bytes the repo already held is not in `added`.
+///
+/// Proof blocks are not new blocks. Only `added` may drive the per-block revision tag.
+pub async fn build_commit_car<S>(
+    store: &mut S,
+    new_root: Cid,
+    added: Vec<Cid>,
+    op_keys: &[impl AsRef<str>],
+) -> Result<Vec<u8>, CarExportError>
+where
+    S: AsyncBlockStoreRead,
+{
+    let mut cids = added;
+    if !op_keys.is_empty() {
+        let mst_root = Repository::open(&mut *store, new_root)
+            .await
+            .map_err(|e| CarExportError::BlockStore(format!("open repo: {e}")))?
+            .commit()
+            .data();
+        let mut proof = HashSet::new();
+        let mut nodes = HashMap::new();
+        for key in op_keys {
+            covering_proof(&mut *store, &mut nodes, mst_root, key.as_ref(), &mut proof).await?;
+        }
+        cids.extend(proof);
+    }
+    build_car(store, new_root, cids).await
+}
+
+/// One slot of an MST node, in key order: a link to a lower subtree, or a record entry.
+enum MstItem {
+    Tree(Cid),
+    Leaf { key: Vec<u8>, value: Cid },
+}
+
+/// The wire shape of an MST node (<https://atproto.com/specs/repository#mst-structure>).
+#[derive(serde::Deserialize)]
+struct MstNodeData {
+    l: Option<Cid>,
+    e: Vec<MstEntryData>,
+}
+
+#[derive(serde::Deserialize)]
+struct MstEntryData {
+    p: usize,
+    #[serde(with = "serde_bytes")]
+    k: Vec<u8>,
+    v: Cid,
+    t: Option<Cid>,
+}
+
+/// Decode an MST node block into its slots, expanding the prefix-compressed keys.
+fn parse_mst_node(cid: Cid, bytes: &[u8]) -> Result<Vec<MstItem>, CarExportError> {
+    let bad = |why: String| CarExportError::BlockStore(format!("decode MST node {cid}: {why}"));
+    let node: MstNodeData =
+        serde_ipld_dagcbor::from_slice(bytes).map_err(|e| bad(e.to_string()))?;
+
+    let mut items = Vec::with_capacity(node.e.len() * 2 + 1);
+    items.extend(node.l.map(MstItem::Tree));
+    let mut prev_key: Vec<u8> = Vec::new();
+    for entry in node.e {
+        let mut key = prev_key
+            .get(..entry.p)
+            .ok_or_else(|| bad("key prefix longer than the previous key".to_string()))?
+            .to_vec();
+        key.extend_from_slice(&entry.k);
+        prev_key.clone_from(&key);
+        items.push(MstItem::Leaf {
+            key,
+            value: entry.v,
+        });
+        items.extend(entry.t.map(MstItem::Tree));
+    }
+    Ok(items)
+}
+
+/// Add the covering proof of `key` in the MST at `mst_root` to `proof`: every node on the path to
+/// the key (or to where it would sit), on the path to the leaf directly before it, and on the path
+/// to the leaf directly after it, plus the key's record block when the key is present.
+///
+/// The three walks are `proofForKey`, `proofForLeftSib`, and `proofForRightSib` of the reference
+/// MST. They share one descent and part ways only at the node that holds the key. `nodes` caches
+/// decoded nodes across the keys of one commit.
+async fn covering_proof<S>(
+    store: &mut S,
+    nodes: &mut HashMap<Cid, Vec<MstItem>>,
+    mst_root: Cid,
+    key: &str,
+    proof: &mut HashSet<Cid>,
+) -> Result<(), CarExportError>
+where
+    S: AsyncBlockStoreRead,
+{
+    #[derive(Clone, Copy)]
+    enum Walk {
+        Key,
+        LeftSibling,
+        RightSibling,
+    }
+
+    for walk in [Walk::Key, Walk::LeftSibling, Walk::RightSibling] {
+        let mut next = Some(mst_root);
+        while let Some(cid) = next {
+            proof.insert(cid);
+            if !nodes.contains_key(&cid) {
+                let mut bytes = Vec::new();
+                store
+                    .read_block_into(cid, &mut bytes)
+                    .await
+                    .map_err(|e| CarExportError::BlockStore(format!("read MST node {cid}: {e}")))?;
+                nodes.insert(cid, parse_mst_node(cid, &bytes)?);
+            }
+            let items = nodes.get(&cid).map_or(&[][..], Vec::as_slice);
+
+            // The first leaf at or after `key`. `items.len()` when every leaf sorts before it.
+            let index = items
+                .iter()
+                .position(|item| matches!(item, MstItem::Leaf { key: k, .. } if k.as_slice() >= key.as_bytes()))
+                .unwrap_or(items.len());
+            let held = match items.get(index) {
+                Some(MstItem::Leaf { key: k, value }) if k.as_slice() == key.as_bytes() => {
+                    Some(*value)
+                }
+                _ => None,
+            };
+            proof.extend(held);
+
+            // Below the node that holds the key (or when the key is absent) every walk follows the
+            // subtree just before `index`, which is the only one whose range can contain the key.
+            let step = match (walk, held) {
+                (Walk::Key, Some(_)) => None,
+                (Walk::RightSibling, Some(_)) => Some(index + 1),
+                _ => index.checked_sub(1),
+            };
+            next = match step.and_then(|i| items.get(i)) {
+                Some(MstItem::Tree(child)) => Some(*child),
+                _ => None,
+            };
+        }
+    }
+    Ok(())
 }
 
 /// A single commit's block-diff results, both derived from one walk of the new root (plus one of
@@ -99,8 +250,9 @@ where
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CommitDiff {
     /// `reachable(new) − reachable(prev)`: the blocks this commit introduced — its commit block,
-    /// any MST nodes the write rewrote, and any newly created record blocks. Drives the firehose
-    /// `#commit` diff CAR and the per-block revision tag for `com.atproto.sync.getRepo?since`.
+    /// any MST nodes the write rewrote, and any newly created record blocks. Drives the per-block
+    /// revision tag for `com.atproto.sync.getRepo?since`, and is the base of the firehose `#commit`
+    /// CAR, which [`build_commit_car`] completes with the ops' covering proofs.
     pub added: Vec<Cid>,
     /// `reachable(new)`: the complete live block set of the new root. A post-commit GC reuses this
     /// as its keep-set — every block the account owns that is *not* in this set (superseded MST
@@ -112,9 +264,9 @@ pub struct CommitDiff {
 /// Compute a commit's [`CommitDiff`] — its introduced blocks (`added`) and the new root's full
 /// reachable set (`new_reachable`) — from a single walk of `new_root` (and one of `prev_root`).
 ///
-/// `added` (`reachable(new) − reachable(prev)`) is the source of truth for the firehose `#commit`
-/// diff CAR ([`export_commit_blocks_car`]) and the per-block revision tag that drives
-/// `com.atproto.sync.getRepo?since`; tagging exactly these CIDs (rather than every untagged block
+/// `added` (`reachable(new) − reachable(prev)`) is the source of truth for the per-block revision
+/// tag that drives `com.atproto.sync.getRepo?since`, and the base of the firehose `#commit` CAR
+/// ([`build_commit_car`]); tagging exactly these CIDs (rather than every untagged block
 /// for the account) keeps the rev stamp correct under concurrent writes to the same repo, since two
 /// commits' diff sets are disjoint. `new_reachable` (`reachable(new)`) is the keep-set a post-commit
 /// GC reclaims against without a second reachability walk.
@@ -149,8 +301,7 @@ where
 
 /// Compute the CIDs introduced by a single commit: `reachable(new_root) − reachable(prev_root)`.
 ///
-/// Thin wrapper over [`collect_commit_diff`] for callers that only need the `added` direction (the
-/// firehose diff CAR). See [`CommitDiff::added`] for the exact set and its guarantees.
+/// Thin wrapper over [`collect_commit_diff`] for callers that only need the `added` direction. See [`CommitDiff::added`] for the exact set and its guarantees.
 pub async fn collect_commit_diff_cids<S>(
     store: &mut S,
     prev_root: Option<Cid>,
@@ -329,9 +480,10 @@ pub fn car_v1_block_frame(cid: Cid, data: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// Build a CARv1 file declaring `root` as its single root and containing exactly `cids`.
+/// Build a CARv1 file declaring `root` as its single root and containing exactly `cids`, each
+/// block once.
 ///
-/// Shared by [`export_repo_car`] (full repo) and [`export_commit_blocks_car`] (commit diff);
+/// Shared by [`export_repo_car`] (full repo) and [`build_commit_car`] (one commit);
 /// every CID in `cids` must be readable from `store`.
 ///
 /// Blocks are written in a deterministic, root-first order: the CARv1 spec does not mandate
@@ -347,6 +499,7 @@ where
     S: AsyncBlockStoreRead,
 {
     cids.sort_unstable_by_key(|c| (*c != root, *c));
+    cids.dedup();
 
     let mut car_buf = Vec::new();
     {
@@ -447,7 +600,7 @@ mod tests {
         .unwrap();
         let root_b = repo.root();
 
-        let car = export_commit_blocks_car(&mut store, Some(root_a), root_b)
+        let car = export_commit_blocks_car(&mut store, Some(root_a), root_b, &[""; 0])
             .await
             .unwrap();
 
@@ -570,10 +723,10 @@ mod tests {
         // must make the CAR byte-identical every time (and the declared root the first block).
         let (mut store, root, _record_cid) = repo_with_record().await;
 
-        let car_a = export_commit_blocks_car(&mut store, None, root)
+        let car_a = export_commit_blocks_car(&mut store, None, root, &[""; 0])
             .await
             .unwrap();
-        let car_b = export_commit_blocks_car(&mut store, None, root)
+        let car_b = export_commit_blocks_car(&mut store, None, root, &[""; 0])
             .await
             .unwrap();
         assert_eq!(car_a, car_b, "CAR output must be deterministic across runs");
@@ -584,7 +737,7 @@ mod tests {
         // With prev_root = None (genesis emission), every reachable block is "new", so the
         // diff CAR equals the full export: commit + MST + record block.
         let (mut store, root, record_cid) = repo_with_record().await;
-        let car = export_commit_blocks_car(&mut store, None, root)
+        let car = export_commit_blocks_car(&mut store, None, root, &[""; 0])
             .await
             .unwrap();
 
@@ -929,13 +1082,25 @@ mod tests {
             .data();
 
         let keys: Vec<&str> = outcomes.iter().map(|o| o.key.as_str()).collect();
-        let car = export_commit_blocks_car(&mut *store, Some(prev_root), new_root)
+        let car = export_commit_blocks_car(&mut *store, Some(prev_root), new_root, &keys)
             .await
             .unwrap();
+
+        assert!(
+            car.len() < 2_000_000,
+            "a #commit frame's blocks are capped at 2 MB; got {} bytes",
+            car.len()
+        );
 
         // The CAR doubles as the consumer's whole blockstore: reads see only its blocks, and the
         // nodes the inversion writes are appended to it.
         let mut car_store = CarStore::open(Cursor::new(car)).await.unwrap();
+        for cid in outcomes.iter().filter_map(|o| o.cid) {
+            car_store
+                .read_block(cid)
+                .await
+                .expect("a created or updated record block must be in the commit CAR");
+        }
         let unwalkable: Vec<&str> = {
             let mut tree = Tree::open(&mut car_store, new_data);
             let mut missing = Vec::new();
@@ -990,5 +1155,118 @@ mod tests {
             .collect();
 
         assert_commit_car_inverts(&mut store, prev_root, &writes).await;
+    }
+
+    #[tokio::test]
+    async fn mixed_commit_car_inverts_to_prev_data() {
+        let (mut store, prev_root, keys) = repo_with_records(600).await;
+
+        let mut writes = Vec::new();
+        for (i, key) in keys.iter().enumerate() {
+            match i % 20 {
+                3 => writes.push(WriteOp::Delete { key: key.clone() }),
+                9 => writes.push(WriteOp::Update {
+                    key: key.clone(),
+                    value: serde_json::json!({ "name": "renamed" }),
+                }),
+                // A new key between two existing ones. Its value repeats the neighbour's bytes, so
+                // the record block is one the repo already held.
+                15 => writes.push(WriteOp::Create {
+                    key: format!("{key}a"),
+                    value: serde_json::json!({ "name": key }),
+                }),
+                _ => {}
+            }
+        }
+        assert_eq!(writes.len(), 90);
+
+        assert_commit_car_inverts(&mut store, prev_root, &writes).await;
+    }
+
+    #[tokio::test]
+    async fn commit_car_without_ops_is_the_plain_diff() {
+        let (mut store, prev_root, keys) = repo_with_records(8).await;
+        let signer = test_signer();
+        let mut repo = Repository::open(&mut store, prev_root).await.unwrap();
+        crate::records::delete_record(&mut repo, &signer, &keys[0])
+            .await
+            .unwrap();
+        let new_root = repo.root();
+
+        let added = collect_commit_diff_cids(&mut store, Some(prev_root), new_root)
+            .await
+            .unwrap();
+        let plain = build_car(&mut store, new_root, added.clone())
+            .await
+            .unwrap();
+        let no_ops = build_commit_car(&mut store, new_root, added.clone(), &[""; 0])
+            .await
+            .unwrap();
+        assert_eq!(no_ops, plain);
+
+        // Listing a block twice must not write it twice.
+        let doubled = [added.clone(), added].concat();
+        assert_eq!(
+            build_car(&mut store, new_root, doubled).await.unwrap(),
+            plain
+        );
+    }
+
+    /// One entry of the vendored `commit-proof-fixtures.json`.
+    #[derive(serde::Deserialize)]
+    struct CommitProofFixture {
+        comment: String,
+        #[serde(rename = "leafValue")]
+        leaf_value: String,
+        keys: Vec<String>,
+        adds: Vec<String>,
+        dels: Vec<String>,
+        #[serde(rename = "rootAfterCommit")]
+        root_after: String,
+        #[serde(rename = "blocksInProof")]
+        blocks_in_proof: Vec<String>,
+    }
+
+    #[tokio::test]
+    async fn covering_proof_matches_the_reference_proof_fixtures() {
+        let fixtures: Vec<CommitProofFixture> = serde_json::from_str(include_str!(
+            "../tests/fixtures/interop/commit-proof-fixtures.json"
+        ))
+        .unwrap();
+        assert!(!fixtures.is_empty());
+
+        for f in &fixtures {
+            let leaf: Cid = f.leaf_value.parse().unwrap();
+            let mut store = MemoryBlockStore::new();
+            let mut tree = Tree::create(&mut store).await.unwrap();
+            for key in &f.keys {
+                tree.add(key, leaf).await.unwrap();
+            }
+            for key in &f.adds {
+                tree.add(key, leaf).await.unwrap();
+            }
+            for key in &f.dels {
+                tree.delete(key).await.unwrap();
+            }
+            let root_after = tree.root();
+            assert_eq!(root_after, f.root_after.parse().unwrap(), "[{}]", f.comment);
+
+            let mut proof = HashSet::new();
+            let mut nodes = HashMap::new();
+            for key in f.adds.iter().chain(&f.dels) {
+                covering_proof(&mut store, &mut nodes, root_after, key, &mut proof)
+                    .await
+                    .unwrap();
+            }
+            // The fixtures list MST nodes only. The record block is this crate's addition.
+            proof.remove(&leaf);
+
+            let expected: HashSet<Cid> = f
+                .blocks_in_proof
+                .iter()
+                .map(|c| c.parse().unwrap())
+                .collect();
+            assert_eq!(proof, expected, "[{}]", f.comment);
+        }
     }
 }
