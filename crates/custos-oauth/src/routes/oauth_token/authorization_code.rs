@@ -272,6 +272,11 @@ pub(super) async fn handle_authorization_code(
         Err(e) => return e.into_response(),
     };
 
+    // The grant's transaction above already parsed this DID, so a failure here is a corrupt row.
+    let Ok(did) = common::Did::parse(auth_code.did.as_str()) else {
+        return OAuthTokenError::new("server_error", "database error").into_response();
+    };
+
     (
         StatusCode::OK,
         response_headers,
@@ -280,7 +285,7 @@ pub(super) async fn handle_authorization_code(
             token_type: super::token_type(jkt.as_deref()),
             expires_in: terms.ttl_secs(),
             refresh_token: refresh.plaintext,
-            scope: super::response_scope(client_scope.as_deref(), granted_scope, &auth_code.did),
+            scope: super::response_scope(client_scope.as_deref(), granted_scope, &did),
             sub: auth_code.did,
         }),
     )

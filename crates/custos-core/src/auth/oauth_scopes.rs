@@ -763,7 +763,7 @@ fn normalize_space(syntax: &ScopeSyntax) -> Option<String> {
 /// server issues it. `None` for any other token, which is returned as it stands. A client
 /// cannot name the user's DID before sign-in, so it asks for `self` and looks for the DID in
 /// the answer.
-pub fn resolve_space_self_authority(token: &str, did: &str) -> Option<String> {
+pub fn resolve_space_self_authority(token: &str, did: &common::Did) -> Option<String> {
     let syntax = ScopeSyntax::parse(token);
     if syntax.prefix != "space" {
         return None;
@@ -1977,7 +1977,7 @@ mod tests {
 
     #[test]
     fn a_self_authority_space_token_resolves_to_the_account_in_canonical_form() {
-        const DID: &str = "did:plc:abc234567abc234567abc234";
+        let did = common::Did::parse("did:plc:abc234567abc234567abc234").unwrap();
         // Explicit `self`, the default left out, and the client's own collection order all
         // resolve to one string: the canonical grant naming the account.
         let resolved = "space:email.atmos.mailbox?authority=did:plc:abc234567abc234567abc234\
@@ -1991,13 +1991,13 @@ mod tests {
              &collection=email.atmos.message&action=read&action=create&manage=create",
         ] {
             assert_eq!(
-                resolve_space_self_authority(token, DID).as_deref(),
+                resolve_space_self_authority(token, &did).as_deref(),
                 Some(resolved)
             );
         }
         // A named authority, a wildcard, and a non-space token are not this function's to change.
         for token in [resolved, "space:email.atmos.mailbox?authority=*", "atproto"] {
-            assert_eq!(resolve_space_self_authority(token, DID), None, "{token}");
+            assert_eq!(resolve_space_self_authority(token, &did), None, "{token}");
         }
     }
 

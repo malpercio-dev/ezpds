@@ -257,7 +257,7 @@ pub struct TokenResponse {
 /// canonical form otherwise, with every `space:` token granted for `self` naming `did`, the
 /// account that granted it. The access token and the stored grant stay canonical. A client
 /// reads what it was granted from this field, by its own scope strings and by the DID.
-fn response_scope(client_scope: Option<&str>, granted_scope: String, did: &str) -> String {
+fn response_scope(client_scope: Option<&str>, granted_scope: String, did: &common::Did) -> String {
     use custos_core::auth::oauth_scopes::{resolve_space_self_authority, respell_granted_scope};
     let spelled = match client_scope {
         Some(requested) => respell_granted_scope(requested, &granted_scope),
