@@ -103,6 +103,10 @@ pub enum ErrorCode {
     /// generates a key at account creation and has no unpublished state.
     #[serde(rename = "KemKeyNotPublished")]
     KemKeyNotPublished,
+    /// A `submitPlcOperation` whose `verificationMethods.atproto_kem` omits or replaces the
+    /// Spaces KEM key this host holds for the account.
+    #[serde(rename = "IncorrectKemKey")]
+    IncorrectKemKey,
     /// A space read whose `Accept-Signature` MAC request is malformed or cannot be answered, or a
     /// space-credential read that requested no MAC. Declared by `com.atproto.space.{getRecord,
     /// getLatestCommit,listRepoOps,getRepo}`.
@@ -302,6 +306,7 @@ impl ErrorCode {
             ErrorCode::BlockNotFound => "BlockNotFound",
             ErrorCode::SpaceNotFound => "SpaceNotFound",
             ErrorCode::KemKeyNotPublished => "KemKeyNotPublished",
+            ErrorCode::IncorrectKemKey => "IncorrectKemKey",
             ErrorCode::InvalidSpaceMac => "InvalidSpaceMac",
             ErrorCode::FutureRev => "FutureRev",
             ErrorCode::RepoNotFound => "RepoNotFound",
@@ -380,6 +385,7 @@ impl ErrorCode {
             // is HTTP 400 — clients dispatch on the name, not the status.
             ErrorCode::SpaceNotFound => 400,
             ErrorCode::KemKeyNotPublished => 400,
+            ErrorCode::IncorrectKemKey => 400,
             ErrorCode::InvalidSpaceMac => 400,
             ErrorCode::FutureRev => 400,
             ErrorCode::RepoNotFound => 400,

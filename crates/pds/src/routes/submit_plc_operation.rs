@@ -5,7 +5,9 @@
 //! Validates a signed PLC operation and POSTs it to plc.directory, repointing the authenticated
 //! account's DID; after a successful submit the locally-cached DID document is refreshed.
 //! Validation before submit: the operation must be signed by one of the DID's CURRENT rotation
-//! keys (fetched from plc.directory) and must chain onto the current head via `prev`.
+//! keys (fetched from plc.directory), must chain onto the current head via `prev`, and must keep
+//! publishing the account's active Spaces KEM key when it holds one (`IncorrectKemKey` otherwise;
+//! ADR-0043). An omitted key is refused like a replaced one.
 //!
 //! Provided for interop (ADR-0002): the wallet-authorized path POSTs its own operations to
 //! plc.directory directly and does not route them here. Guarded by
@@ -15,7 +17,7 @@
 use axum::{extract::State, response::Json};
 use serde::{Deserialize, Serialize};
 
-use common::{ApiError, ErrorCode};
+use common::{ApiError, ApiResultExt, ErrorCode};
 
 use crate::app::AppState;
 use custos_core::auth::extractors::AuthenticatedUser;
@@ -82,6 +84,22 @@ pub async fn submit_plc_operation(
         ));
     }
 
+    // Without the held key in the DID document no syncer can verify this account's space writes.
+    let held_kem_key = custos_db::kem_keys::get_active_kem_key(&state.db, did)
+        .await
+        .or_internal_as("failed to load KEM key", "failed to load KEM key")?;
+    if let Some(held) = held_kem_key {
+        let named = verified
+            .verification_methods
+            .get(custos_core::kem::KEM_VERIFICATION_METHOD_ID);
+        if named != Some(&held.key_id) {
+            return Err(ApiError::new(
+                ErrorCode::IncorrectKemKey,
+                "Incorrect KEM key",
+            ));
+        }
+    }
+
     custos_core::identity::genesis::post_to_plc_directory(
         &state.http_client,
         &state.config.plc_directory_url,
@@ -135,7 +153,10 @@ mod tests {
     };
 
     use crate::app::{app, test_state_with_plc_url, AppState};
-    use crate::routes::test_utils::{access_jwt, post_req as shared_post_req};
+    use crate::routes::test_utils::{
+        access_jwt, body_json, insert_account_with_email, post_req as shared_post_req,
+        seed_kem_key, wrapped_test_key,
+    };
 
     const URI: &str = "/xrpc/com.atproto.identity.submitPlcOperation";
 
@@ -178,9 +199,22 @@ mod tests {
 
     /// Build a signed rotation op chained on `prev`, signed by `kp`, moving the PDS endpoint.
     fn build_op(kp: &crypto::P256Keypair, prev: &str, endpoint: &str) -> serde_json::Value {
+        build_op_with_kem(kp, prev, endpoint, None)
+    }
+
+    /// [`build_op`], publishing `kem_key_id` as `verificationMethods.atproto_kem` when given.
+    fn build_op_with_kem(
+        kp: &crypto::P256Keypair,
+        prev: &str,
+        endpoint: &str,
+        kem_key_id: Option<&str>,
+    ) -> serde_json::Value {
         let key_id = kp.key_id.0.clone();
         let mut vms = BTreeMap::new();
         vms.insert("atproto".to_string(), key_id.clone());
+        if let Some(kem_key_id) = kem_key_id {
+            vms.insert("atproto_kem".to_string(), kem_key_id.to_string());
+        }
         let mut services = BTreeMap::new();
         services.insert(
             "atproto_pds".to_string(),
@@ -210,6 +244,7 @@ mod tests {
         shared_post_req(URI, jwt, Some(body))
     }
 
+    /// The account here holds no KEM key, so the op needs no `atproto_kem`.
     #[tokio::test]
     async fn submits_valid_operation_and_refreshes_cache() {
         let plc = MockServer::start().await;
@@ -312,5 +347,80 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// Submit an op for an account holding an active KEM key; `named` builds the op's
+    /// `atproto_kem` from the held key id. `expect_submit` mounts the plc.directory POST mock.
+    async fn submit_for_kem_account(
+        did: &str,
+        named: impl FnOnce(&str) -> Option<String>,
+        expect_submit: bool,
+    ) -> axum::response::Response {
+        let plc = MockServer::start().await;
+        let kp = crypto::generate_p256_keypair().unwrap();
+        mount_audit_log(&plc, did, &kp.key_id.0, "bafyCurrentHead").await;
+        if expect_submit {
+            Mock::given(method("POST"))
+                .and(path(format!("/{did}")))
+                .respond_with(ResponseTemplate::new(200))
+                .expect(1)
+                .mount(&plc)
+                .await;
+        }
+        // Otherwise no POST mock is mounted: an attempted submit would 404 and fail the 400 check.
+
+        let state = state_with_plc(plc.uri()).await;
+        insert_account_with_email(&state.db, did, "kem@example.com").await;
+        let held = seed_kem_key(&state.db, did).await;
+        let op = build_op_with_kem(
+            &kp,
+            "bafyCurrentHead",
+            "https://new.example.com",
+            named(&held.key_id).as_deref(),
+        );
+        let jwt = access_jwt(&[0x42u8; 32], did);
+
+        app(state)
+            .oneshot(post_req(Some(&jwt), serde_json::json!({ "operation": op })))
+            .await
+            .unwrap()
+    }
+
+    async fn assert_incorrect_kem_key(response: axum::response::Response) {
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body_json(response).await,
+            serde_json::json!({ "error": "IncorrectKemKey", "message": "Incorrect KEM key" })
+        );
+    }
+
+    #[tokio::test]
+    async fn op_omitting_held_kem_key_rejected_without_submitting() {
+        let response =
+            submit_for_kem_account("did:plc:submitplc444444444444444", |_| None, false).await;
+        assert_incorrect_kem_key(response).await;
+    }
+
+    #[tokio::test]
+    async fn op_replacing_held_kem_key_rejected_without_submitting() {
+        let (_, other) = wrapped_test_key();
+        let response = submit_for_kem_account(
+            "did:plc:submitplc555555555555555",
+            |_| Some(other.key_id),
+            false,
+        )
+        .await;
+        assert_incorrect_kem_key(response).await;
+    }
+
+    #[tokio::test]
+    async fn op_keeping_held_kem_key_submitted() {
+        let response = submit_for_kem_account(
+            "did:plc:submitplc666666666666666",
+            |held| Some(held.to_string()),
+            true,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
     }
 }

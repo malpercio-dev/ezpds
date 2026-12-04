@@ -634,10 +634,10 @@ byte-identical, so no golden vector moved.
      `com.atproto.server.reserveKemKey` and returns it from
      `getRecommendedDidCredentials` as `verificationMethods.atproto_kem`
      (Custos does both), and "a PDS should refuse a PLC operation that would
-     drop or replace the KEM key it holds". **Custos gap:**
-     `submitPlcOperation` checks the signer and `prev` only. The reference at
-     the pin already refuses a mismatched or missing key (`Incorrect KEM
-     key`).
+     drop or replace the KEM key it holds". The reference at the pin refuses
+     a mismatched or missing key (`Incorrect KEM key`), and Custos's
+     `submitPlcOperation` now does the same, under the error name
+     `IncorrectKemKey`.
    - Space deletion: the authority "deletes its own repo in the space, along
      with all of its records" (it said only the records). Custos's
      `deleteSpace` already deletes the repo.
@@ -1082,10 +1082,9 @@ other authors' `#atproto_kem` keys when acting as a syncer, refreshing the DID
 doc on MAC failure. The `#atproto_space`/`#atproto_space_host` entries and
 their fallback rules no longer exist — the authority resolves via
 `#atproto_pds` and `#atproto`. KEM-key rotation does not change repo hashes
-or revisions. **Open (2026-12-04):** `submitPlcOperation` checks the signer
-and `prev` only, so it submits an operation that drops or replaces the
-account's `atproto_kem`; the beta text says a PDS should refuse it, and the
-reference at the pin already does.
+or revisions. `submitPlcOperation` refuses an operation that drops or replaces
+the account's `atproto_kem` (`IncorrectKemKey`), as the beta text asks and the
+reference at the pin does.
 
 ### W7. Lifecycle & migration
 Deactivation/suspension/takedown checks on every space read/write path;
