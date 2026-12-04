@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Changes are collected in `changelog.d/` during development and inserted here when
 `just set-version` prepares a release. There is intentionally no `Unreleased` section.
 
+## [0.20.2] - 2026-12-04
+
+### Fixed
+
+- `SpaceNotFound` errors now carry the reference PDS's message, `Space not found`, where they said `space not found`.
+
+- The OAuth token response now returns the granted `scope` as the client spelled it, where it used to return a reordered canonical form. Apps that check their grant by looking for their own scope strings (for example comail) no longer treat an approved login as refused.
+
+- The OAuth PAR, token, and revocation endpoints now accept `application/json` request bodies as well as form-encoded ones, matching the reference atproto server. Apps built on the atcute browser client (for example userinput.app) no longer fail to start a login with "unexpected content-type".
+
+
 ## [0.20.1] - 2026-12-01
 
 ### Fixed
