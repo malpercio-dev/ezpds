@@ -11,7 +11,9 @@
 //! process restart / redeploy neither resets the sequence to 0 nor empties the replay backlog:
 //! the sequencer loads `MAX(seq)` on construction and continues from there, and cursor replay
 //! reads missed events back out of `repo_seq` (see `db::firehose_seq`). An event is persisted
-//! *before* it is broadcast, so anything a live subscriber can observe is already durable — which
+//! *before* it is broadcast (a staged event only from the outermost transaction on its
+//! connection, the one whose commit is a real COMMIT), so anything a live subscriber can observe
+//! is already durable — which
 //! is what lets a fresh subscription bound its DB replay and the live stream against each other
 //! with no gap and no duplicate.
 //!
@@ -559,6 +561,22 @@ pub struct EmitGuard<'f> {
 }
 
 impl<'f> EmitGuard<'f> {
+    /// Refuse a transaction that is not the outermost one on its connection.
+    ///
+    /// A staged event is broadcast once its transaction reports success. At depth 1 that is a
+    /// COMMIT. Deeper, it is a RELEASE SAVEPOINT, which succeeds while the row stays inside an
+    /// enclosing transaction that may never end. The depth sqlx tracks can also be stale: see
+    /// [`custos_db::open_pool`] for how a connection gets there.
+    fn require_outermost(tx: &Transaction<'_, Sqlite>) -> Result<(), FirehoseError> {
+        use sqlx::TransactionManager as _;
+        let depth = <Sqlite as sqlx::Database>::TransactionManager::get_transaction_depth(tx);
+        if depth == 1 {
+            Ok(())
+        } else {
+            Err(FirehoseError::NotOutermostTransaction { depth })
+        }
+    }
+
     /// Stage a `#commit` event's row into the caller's already-open transaction, without
     /// committing or broadcasting yet.
     ///
@@ -580,6 +598,7 @@ impl<'f> EmitGuard<'f> {
         tx: &mut Transaction<'_, Sqlite>,
         input: CommitInput,
     ) -> Result<PendingCommit<'f>, FirehoseError> {
+        Self::require_outermost(tx)?;
         validate_commit_cids(&input)?;
 
         let firehose = self.firehose;
@@ -621,6 +640,7 @@ impl<'f> EmitGuard<'f> {
         active: bool,
         status: Option<String>,
     ) -> Result<PendingAccount<'f>, FirehoseError> {
+        Self::require_outermost(tx)?;
         let firehose = self.firehose;
         let time = now_rfc3339();
         let blob = {
@@ -655,6 +675,7 @@ impl<'f> EmitGuard<'f> {
         tx: &mut Transaction<'_, Sqlite>,
         input: SyncInput,
     ) -> Result<PendingSync<'f>, FirehoseError> {
+        Self::require_outermost(tx)?;
         validate_sync_blocks(&input.blocks)?;
         let firehose = self.firehose;
         let time = now_rfc3339();
@@ -1338,6 +1359,81 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(root, "new-root");
+    }
+
+    #[tokio::test]
+    async fn staging_into_a_savepoint_is_refused_and_nothing_is_broadcast() {
+        // The connection is already inside a transaction when the write path begins its own, as
+        // on a pooled connection SQLite left out of step with sqlx. The write path's `begin()` is
+        // then a SAVEPOINT and its `commit()` a RELEASE: it reports success and persists nothing.
+        use sqlx::Connection as _;
+
+        let fh = test_firehose().await;
+        let mut rx = fh.subscribe();
+        insert_account(&fh.db, "did:plc:a", "old-root").await;
+
+        let mut conn = fh.db.acquire().await.unwrap();
+        let mut outer = conn.begin().await.unwrap();
+
+        let mut tx = outer.begin().await.unwrap();
+        sqlx::query("UPDATE accounts SET repo_root_cid = 'new-root' WHERE did = 'did:plc:a'")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        // What `commit_repo_write` does with the result: commit and finish on Ok, drop on Err.
+        match fh
+            .lock_emit()
+            .await
+            .stage_commit(&mut tx, commit_input("did:plc:a"))
+            .await
+        {
+            Ok(pending) => {
+                tx.commit().await.unwrap();
+                pending.finish();
+            }
+            Err(_) => drop(tx),
+        }
+
+        let mut tx = outer.begin().await.unwrap();
+        let account = fh
+            .lock_emit()
+            .await
+            .stage_account(&mut tx, "did:plc:a".to_string(), false, None)
+            .await;
+        assert!(account.is_err(), "stage_account must refuse a savepoint");
+        drop(account);
+        drop(tx);
+
+        let mut tx = outer.begin().await.unwrap();
+        let sync = fh
+            .lock_emit()
+            .await
+            .stage_sync(&mut tx, sync_input("did:plc:a"))
+            .await;
+        assert!(sync.is_err(), "stage_sync must refuse a savepoint");
+        drop(sync);
+        drop(tx);
+
+        // The enclosing transaction never commits, so the write is lost.
+        drop(outer);
+        drop(conn);
+
+        assert!(
+            rx.try_recv().is_err(),
+            "no subscriber may see an event whose row did not persist"
+        );
+        assert_eq!(fh.current_seq(), 0, "seq must not advance past the log");
+        assert_eq!(
+            custos_db::firehose_seq::max_seq(&fh.db).await.unwrap(),
+            0,
+            "the enclosing rollback took the row"
+        );
+        let root: String =
+            sqlx::query_scalar("SELECT repo_root_cid FROM accounts WHERE did = 'did:plc:a'")
+                .fetch_one(&fh.db)
+                .await
+                .unwrap();
+        assert_eq!(root, "old-root");
     }
 
     #[tokio::test]

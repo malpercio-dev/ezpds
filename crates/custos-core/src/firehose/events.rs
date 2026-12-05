@@ -26,6 +26,8 @@ pub enum FirehoseError {
     Decode(String),
     #[error("failed to persist firehose event: {0}")]
     Db(#[from] sqlx::Error),
+    #[error("refusing to stage a firehose event at transaction depth {depth}: its commit would not be durable")]
+    NotOutermostTransaction { depth: usize },
 }
 
 /// The kind of change a single [`RepoOp`] records.
