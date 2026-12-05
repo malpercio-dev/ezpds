@@ -43,6 +43,7 @@ describe('chipFor', () => {
       'email_updated',
       'reset_token_issued',
       'signing_key_created',
+      'repo_resynced',
     ]) {
       expect(chipFor(event({ action })).chip).toBe('info');
     }
@@ -51,7 +52,7 @@ describe('chipFor', () => {
   it('covers every action word the relay can record', () => {
     // A new relay action must land in an explicit tone bucket (default = info), and the
     // filter-chip vocabulary must include it.
-    expect(AUDIT_ACTIONS).toHaveLength(13);
+    expect(AUDIT_ACTIONS).toHaveLength(14);
     for (const action of AUDIT_ACTIONS) {
       expect(['revoked', 'ready', 'info']).toContain(chipFor(event({ action })).chip);
     }

@@ -59,8 +59,8 @@ pub enum RelayClientError {
     /// The relay returned a non-success status. `status` lets the UI distinguish a
     /// revoked device (403) from a generic auth failure (401, often clock skew).
     /// `message` is the relay's own stated reason — server-quoted per ADR-0031, the one
-    /// field `errors.ts` may render (it does so only for a 400, where the relay's reason
-    /// is a definitive answer). Every other `message` on this enum is diagnostic only.
+    /// field `errors.ts` may render (it does so only for a 400 or a 409, where the relay's
+    /// reason is a definitive answer). Every other `message` on this enum is diagnostic only.
     #[error("relay rejected the request (HTTP {status})")]
     RelayRejected { status: u16, message: String },
     /// A 2xx response whose body did not match the expected schema.
@@ -922,6 +922,37 @@ pub async fn revoke_account_credentials(
     parse_success::<RevokedCredentials>(response).await
 }
 
+// ── Repo resync ─────────────────────────────────────────────────────────────
+
+/// Build the signed repo resync (`POST /v1/admin/accounts/{did}/resync`). The DID rides
+/// in the *path*, like [`build_revoke_credentials_request`], so a resync signature is
+/// bound to its account.
+pub fn build_resync_repo_request(
+    pairing: &Pairing,
+    did: &str,
+    timestamp: i64,
+    nonce: &str,
+) -> Result<SignedRequest, RelayClientError> {
+    let path = format!("/v1/admin/accounts/{did}/resync");
+    build_signed_request(pairing, "POST", &path, b"", timestamp, nonce)
+}
+
+/// Emit one firehose `#sync` for an account's current repo head on the given pairing's
+/// relay via a signed `POST`, so relays and AppViews re-anchor to the repo. Not
+/// idempotent: every accepted call appends one `#sync` and one audit row. The relay
+/// refuses an account that is not active, or that has no readable repo head, with a 409
+/// whose message states which (surfaced as `RELAY_REJECTED`). Id-addressed like
+/// [`list_devices`].
+pub async fn resync_account_repo(
+    pairing_id: &str,
+    did: &str,
+) -> Result<ResyncedRepo, RelayClientError> {
+    let pairing = resolve_pairing(pairing_id)?;
+    let signed = build_resync_repo_request(&pairing, did, unix_now(), &fresh_nonce())?;
+    let response = send(signed).await?;
+    parse_success::<ResyncedRepo>(response).await
+}
+
 // ── Account repair ──────────────────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -1483,6 +1514,19 @@ pub struct RevokedCredentials {
     pub oauth_tokens_revoked: i64,
     pub oauth_codes_revoked: i64,
     pub transfer_device_tokens_revoked: i64,
+}
+
+/// The relay's resync receipt — the response shape of
+/// `POST /v1/admin/accounts/{did}/resync` (`ResyncRepoResponse` in
+/// crates/pds/src/routes/admin_resync_repo.rs; shared by value like
+/// [`RevokedCredentials`], pinned by a deserialization test).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ResyncedRepo {
+    pub did: String,
+    /// The revision of the head the `#sync` asserts.
+    pub rev: String,
+    /// The firehose sequence number of the emitted `#sync`.
+    pub seq: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -3338,6 +3382,73 @@ mod tests {
             )
             .is_err(),
             "a credential-sweep signature must be bound to its account's path"
+        );
+    }
+
+    #[test]
+    fn signed_resync_repo_request_binds_did_in_path() {
+        keychain::clear_for_test();
+        let key = device_key::get_or_create().expect("device key");
+        let pairing = test_pairing("device-xyz", "https://relay.example");
+
+        let req =
+            build_resync_repo_request(&pairing, "did:plc:abc123", 1_700_000_000, "nonce-resync")
+                .expect("build signed resync");
+
+        assert_eq!(
+            req.url,
+            "https://relay.example/v1/admin/accounts/did:plc:abc123/resync"
+        );
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.body, b"");
+
+        let sign_string = signing::request_sign_string(
+            "POST",
+            "/v1/admin/accounts/did:plc:abc123/resync",
+            1_700_000_000,
+            "nonce-resync",
+            b"",
+        );
+        verify_p256_signature(
+            &DidKeyUri(key.key_id.clone()),
+            sign_string.as_bytes(),
+            &decode_sig(header(&req, signing::ADMIN_SIGNATURE_HEADER)),
+        )
+        .expect("the relay's verifier must accept this resync");
+
+        let other_sign_string = signing::request_sign_string(
+            "POST",
+            "/v1/admin/accounts/did:plc:other/resync",
+            1_700_000_000,
+            "nonce-resync",
+            b"",
+        );
+        assert!(
+            verify_p256_signature(
+                &DidKeyUri(key.key_id),
+                other_sign_string.as_bytes(),
+                &decode_sig(header(&req, signing::ADMIN_SIGNATURE_HEADER)),
+            )
+            .is_err(),
+            "a resync signature must be bound to its account's path"
+        );
+    }
+
+    // Pins the relay's resync wire shape by value (`ResyncRepoResponse` in
+    // admin_resync_repo.rs).
+    #[test]
+    fn resynced_repo_deserializes_the_relay_shape() {
+        let receipt: ResyncedRepo = serde_json::from_str(
+            r#"{ "did": "did:plc:abc123", "rev": "3lzzzzzzzzz2a", "seq": 4821 }"#,
+        )
+        .expect("resync receipt deserializes");
+        assert_eq!(
+            receipt,
+            ResyncedRepo {
+                did: "did:plc:abc123".into(),
+                rev: "3lzzzzzzzzz2a".into(),
+                seq: 4821,
+            }
         );
     }
 

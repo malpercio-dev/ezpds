@@ -13,7 +13,8 @@ export type ScenarioName =
   | 'single-relay'
   | 'multi-relay'
   | 'degraded-health'
-  | 'flagged-accounts';
+  | 'flagged-accounts'
+  | 'resync-refusals';
 
 /** The default scenario when `VITE_HARNESS` is set with no explicit choice. */
 export const DEFAULT_SCENARIO: ScenarioName = 'single-relay';
@@ -74,6 +75,25 @@ export const scenarios: Record<ScenarioName, () => AdminState> = {
       accounts: 6,
       flagged: 2,
     });
+    state.relays = [relay];
+    state.active = relay.pairingId;
+    return state;
+  },
+
+  // Repo resync outcomes on one relay: the first account is active and resyncs, the
+  // third is deactivated (refused: not active), and the fourth is active with no
+  // readable repo head (refused: no head).
+  'resync-refusals': () => {
+    const state = emptyAdminState();
+    const relay = seedRelay({
+      nickname: 'staging',
+      relayUrl: 'https://staging.harness.relay',
+      accounts: 4,
+    });
+    relay.accounts[2].status = 'deactivated';
+    relay.health.accounts.active -= 1;
+    relay.health.accounts.deactivated += 1;
+    relay.headlessDids = [relay.accounts[3].did];
     state.relays = [relay];
     state.active = relay.pairingId;
     return state;

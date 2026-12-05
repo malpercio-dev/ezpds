@@ -284,6 +284,17 @@ async fn revoke_account_credentials(
     relay_client::revoke_account_credentials(&pairing_id, &did).await
 }
 
+/// Emit one firehose `#sync` for an account's current repo head on the given pairing's
+/// relay, so relays and AppViews re-anchor to the repo. Returns the asserted `rev` and
+/// the event's `seq`. This signs — the UI runs the biometric gate before invoking this.
+#[tauri::command]
+async fn resync_account_repo(
+    pairing_id: String,
+    did: String,
+) -> Result<relay_client::ResyncedRepo, relay_client::RelayClientError> {
+    relay_client::resync_account_repo(&pairing_id, &did).await
+}
+
 /// Page the spaces the given pairing's relay stores — the ones it governs *and* the ones it
 /// only keeps members' repos in for a foreign authority. Id-addressed like `list_admin_devices`.
 #[tauri::command]
@@ -426,6 +437,7 @@ pub fn run() {
             list_transfers,
             cancel_transfer,
             revoke_account_credentials,
+            resync_account_repo,
             set_account_email,
             issue_reset_token,
             list_hosted_spaces,

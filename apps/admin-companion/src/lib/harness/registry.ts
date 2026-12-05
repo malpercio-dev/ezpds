@@ -29,6 +29,7 @@ import type {
   HostedSpaceList,
   SpaceTakedown,
   RevokedCredentials,
+  ResyncedRepo,
   RepairedEmail,
   IssuedResetToken,
   SenderKey,
@@ -38,6 +39,7 @@ import {
   activeRelay,
   findRelay,
   hashToken,
+  makeAuditEvent,
   makeClaimCode,
   toPairing,
   seedRelay,
@@ -76,6 +78,7 @@ export type CommandName =
   | 'list_hosted_spaces'
   | 'set_space_takedown'
   | 'revoke_account_credentials'
+  | 'resync_account_repo'
   | 'set_account_email'
   | 'issue_reset_token'
   | 'register_for_notifications'
@@ -348,6 +351,40 @@ export function buildRegistry(state: AdminState): Registry {
         oauthCodesRevoked: 0,
         transferDeviceTokensRevoked: 0,
       };
+    },
+
+    // Mirrors the relay's refusals and their exact messages, and records the accepted
+    // call the way the relay does: one firehose event and one audit row.
+    resync_account_repo: (args): ResyncedRepo => {
+      const relay = requireRelay(state, String(args.pairingId ?? ''));
+      const did = String(args.did ?? '');
+      const account = relay.accounts.find((a) => a.did === did);
+      if (!account) relayError({ code: 'RELAY_REJECTED', status: 404, message: 'account not found' });
+      if (account!.status !== 'active' || relay.takedowns[did]) {
+        relayError({
+          code: 'RELAY_REJECTED',
+          status: 409,
+          message: 'account is not active; a #sync would contradict its status',
+        });
+      }
+      if (relay.headlessDids.includes(did)) {
+        relayError({
+          code: 'RELAY_REJECTED',
+          status: 409,
+          message: 'account has no readable repo head to assert',
+        });
+      }
+      const seq = (relay.health.firehose.currentSeq += 1);
+      const rev = `3harness${hashToken(`${did}:${seq}`).slice(0, 5)}`;
+      relay.auditEvents.unshift(
+        makeAuditEvent(`${did}:resync:${seq}`, {
+          actor: `device:${relay.deviceId}`,
+          action: 'repo_resynced',
+          subject: did,
+          detail: { rev },
+        }),
+      );
+      return { did, rev, seq };
     },
 
     set_account_email: (args): RepairedEmail => {
