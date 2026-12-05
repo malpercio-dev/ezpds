@@ -89,7 +89,9 @@ the PDS's database.
 
 `flow.test.ts` covers discovery, PAR (including without `state`), the consent leg, the DPoP
 nonce dance, token-response shape (`sub`, `token_type`, `expires_in`, `cnf.jkt` binding), code
-replay, and scope rejection.
+replay, and scope rejection. It also pins that PAR accepts a JSON body as well as a form one:
+atcute's browser client sends only JSON, and a form-only endpoint answered 415 before the
+login began.
 
 `connector.test.ts` covers the one exception to mandatory PAR and DPoP (ADR-0042): an MCP
 connector's plain authorization request and proof-less token exchange for a resource in
@@ -102,12 +104,20 @@ its own PDS with the setting on.
 `InvalidToken` / `AuthMissing` strings clients dispatch on, on both a local and a proxied
 endpoint, plus the refusal of a DPoP-bound token presented as `Bearer`. It runs its own PDS
 with `oauth.access_token_ttl_secs = 2` so a token genuinely lapses mid-test rather than the
-suite waiting out a real one.
+suite waiting out a real one. It also pins that a third-party NSID named in `atproto-proxy`
+reaches the proxy rather than a 501: an app with its own AppView was unusable right after a
+clean login when the server picked the upstream by NSID prefix alone. The token carries no
+`rpc:` grant, so the `InsufficientScope` refusal is itself the proof the request reached the
+scope-gated proxy.
 
 `refresh.test.ts` covers rotation: that both tokens rotate and the new access token works,
 that rotations chain, that `sub` and the granted scope survive each one, that the DPoP key and
 `client_id` are enforced, that a rejected refresh does not consume the token, and — the case
-that matters most — that **two concurrent refreshes carrying the same token both succeed**.
+that matters most — that **two concurrent refreshes carrying the same token both succeed**. It
+also pins how the response names the scope, since a client reads its granted access out of
+those strings. The scope comes back spelled exactly as the client sent it, and a `space:` scope
+asked for with `authority=self` resolves to the account's DID; both survive every rotation. A
+re-spelled scope or an unresolved `self` reads as access the client was never granted.
 
 `wallet-consent.test.ts` covers the device-key path: preview by `user_code` and by
 `request_id`, the uniform 404 that keeps a guessed code from probing request state, a signed
@@ -117,7 +127,9 @@ cannot be replayed onto its own request or re-pointed at another, widened past t
 signed, back-dated, or signed by a key outside the account's current `rotationKeys`. And — the
 assertion the password path cannot reach — that a code issued here **is** bound to the DPoP key
 proved at PAR time: a second key gets `invalid_grant`, and the rightful key still redeems
-afterwards.
+afterwards. The wallet approves the canonical scope it previewed, and the token response still
+comes back spelled as the client sent it: the scope-naming guarantee from `refresh.test.ts`,
+reached through the device-key path.
 
 `confidential-client.test.ts` covers `private_key_jwt`: a full flow with a valid assertion,
 and refusal when the assertion is missing, signed by the wrong key, minted for another
