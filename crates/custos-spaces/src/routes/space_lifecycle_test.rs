@@ -20,6 +20,7 @@ use custos_core::CoreState;
 use tower::ServiceExt;
 
 use crate::auth::space::{mint_space_credential, unix_now};
+use crate::policy::{MEMBER_COLLECTION, POLICY_COLLECTION};
 use crate::test_support::{
     access_jwt, body_json, scoped_access_jwt, seed_account_with_repo, state_with_master_key,
     SpaceSigKey,
@@ -396,6 +397,73 @@ async fn head(state: &CoreState, space: &str, did: &str) -> crate::db::space_rep
         .unwrap()
 }
 
+/// `exportSpaceMeta` on `source` for `space`, as raw archive bytes.
+async fn export_meta(source: &CoreState, space: &str, token: &str) -> Vec<u8> {
+    let response = crate::test_support::test_app(source.clone())
+        .oneshot(get(
+            &format!("com.atproto.space.exportSpaceMeta?space={space}"),
+            token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/vnd.dasl.star"
+    );
+    axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap()
+        .to_vec()
+}
+
+/// A stored record's value, or `None` when the repo does not hold it.
+async fn stored_record(
+    state: &CoreState,
+    space: &str,
+    collection: &str,
+    rkey: &str,
+) -> Option<serde_json::Value> {
+    let row = crate::db::space_repos::get_record(&state.db, space, DID, collection, rkey)
+        .await
+        .unwrap()?;
+    let ipld = repo_engine::decode_record_block(&row.value).unwrap();
+    Some(repo_engine::record_value_to_json(&ipld).unwrap())
+}
+
+async fn oplog_len(state: &CoreState, space: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM space_repo_ops WHERE space_uri = ? AND account_did = ?",
+    )
+    .bind(space)
+    .bind(DID)
+    .fetch_one(&state.db)
+    .await
+    .unwrap()
+}
+
+/// The set hash of the records `DID`'s repo holds, folded from scratch: what the head's stored
+/// state has to equal.
+async fn records_digest(state: &CoreState, space: &str) -> [u8; 32] {
+    let mut lthash = crypto::LtHash::new();
+    for (collection, rkey, cid) in crate::db::space_repos::list_record_index(&state.db, space, DID)
+        .await
+        .unwrap()
+    {
+        lthash.add(&crypto::format_set_hash_element(&collection, &rkey, &cid));
+    }
+    lthash.digest()
+}
+
+/// The policy record `space`'s stored configuration publishes.
+async fn configured_policy_record(state: &CoreState, space: &str) -> serde_json::Value {
+    let space = parse_space_ref(space).unwrap();
+    let (_, policy) = crate::views::load_active_space(&state.db, &space)
+        .await
+        .unwrap();
+    serde_json::json!({ "$type": POLICY_COLLECTION, "policy": policy.to_json() })
+}
+
 /// A destination host with `DID` seeded and deactivated, as `createAccount` leaves a migration
 /// target.
 async fn deactivated_destination() -> CoreState {
@@ -538,15 +606,11 @@ async fn import_replaces_the_records_and_the_oplog_under_a_fresh_rev() {
         .unwrap();
     assert_eq!(index.len(), 1);
     assert_eq!(index[0].1, "kept");
-    let ops: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM space_repo_ops WHERE space_uri = ? AND account_did = ?",
-    )
-    .bind(SPACE)
-    .bind(DID)
-    .fetch_one(&destination.db)
-    .await
-    .unwrap();
-    assert_eq!(ops, 0, "the imported repo starts with an empty oplog");
+    assert_eq!(
+        oplog_len(&destination, SPACE).await,
+        0,
+        "the imported repo starts with an empty oplog"
+    );
 }
 
 /// The import window is the deactivated state and nothing else: an active account must go
@@ -621,11 +685,11 @@ async fn import_refuses_an_archive_that_does_not_verify_or_is_not_the_callers() 
 
 /// A space round-trips between two hosts the way an authority's account migration carries it:
 /// `exportSpaceMeta` → `importSpaceMeta` → `getRepo` → `importRepo`. The destination answers
-/// for the space with the same policy, members and writers, and the authority's repo (holding
-/// the published member records too) hashes to the same `data`.
+/// for the space with the same policy, members and writers. The authority's repo hashes to the
+/// same `data`, because the member record the destination publishes from the imported
+/// configuration equals the one the archive carried and the import left out.
 #[tokio::test]
 async fn an_authoritys_space_round_trips_through_meta_and_repo_with_equal_data() {
-    const MEMBER: &str = "did:plc:spacelifecyclememberaaa";
     let own = format!("at:space/{DID}/org.example.bucket/main");
     let source = setup().await;
     let token = access_jwt(&source.jwt_secret, DID);
@@ -685,22 +749,7 @@ async fn an_authoritys_space_round_trips_through_meta_and_repo_with_equal_data()
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "SpaceNotFound");
 
-    let response = crate::test_support::test_app(source.clone())
-        .oneshot(get(
-            &format!("com.atproto.space.exportSpaceMeta?space={own}"),
-            &token,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.headers()["content-type"],
-        "application/vnd.dasl.star"
-    );
-    let meta = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap()
-        .to_vec();
+    let meta = export_meta(&source, &own, &token).await;
     let (status, body) = import(&destination, "importSpaceMeta", &dest_token, meta).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = import(&destination, "importRepo", &dest_token, repo).await;
@@ -710,6 +759,15 @@ async fn an_authoritys_space_round_trips_through_meta_and_repo_with_equal_data()
         digest(&head(&destination, &own, DID).await),
         digest(&head(&source, &own, DID).await),
         "the authority's repo must arrive with the data the source published"
+    );
+    assert_eq!(
+        stored_record(&destination, &own, MEMBER_COLLECTION, MEMBER).await,
+        stored_record(&source, &own, MEMBER_COLLECTION, MEMBER).await,
+    );
+    assert_eq!(
+        oplog_len(&destination, &own).await,
+        1,
+        "the member record is published by a commit of its own, not taken from the archive"
     );
     let space_of = |state: &CoreState| {
         let state = state.clone();
@@ -739,6 +797,232 @@ async fn an_authoritys_space_round_trips_through_meta_and_repo_with_equal_data()
         1,
         "the authority's writer entry came across"
     );
+}
+
+/// `createSpace` on `source` for the authority's own memberspace under `policy`, with `MEMBER`
+/// on its list as `access`, and one ordinary record.
+async fn seed_own_memberspace(
+    source: &CoreState,
+    token: &str,
+    policy: serde_json::Value,
+    access: serde_json::Value,
+) -> String {
+    let own = format!("at:space/{DID}/org.example.bucket/main");
+    let create = serde_json::json!({
+        "spaceType": "org.example.bucket",
+        "skey": "main",
+        "policy": policy,
+    });
+    let calls = [
+        ("com.atproto.space.createSpace", create),
+        (
+            "com.atproto.memberspace.putMembers",
+            members_body(&own, access),
+        ),
+        (
+            "com.atproto.space.createRecord",
+            space_record_body(&own, DID, COLLECTION, "note", "hello"),
+        ),
+    ];
+    for (method, body) in calls {
+        assert_eq!(
+            send(source, post(method, token, body)).await,
+            StatusCode::OK
+        );
+    }
+    own
+}
+
+const MEMBER: &str = "did:plc:spacelifecyclememberaaa";
+
+fn members_body(space: &str, access: serde_json::Value) -> serde_json::Value {
+    let mut member = access;
+    member["did"] = MEMBER.into();
+    serde_json::json!({ "space": space, "members": [member] })
+}
+
+fn member_policy(public_read: bool, publish: bool) -> serde_json::Value {
+    serde_json::json!({
+        "$type": "com.atproto.memberspace.policy",
+        "publicRead": public_read,
+        "publishPolicy": publish,
+        "publishMembers": publish,
+    })
+}
+
+/// The archive's policy and member records are not taken. The authority's repo gets them from
+/// the configuration `importSpaceMeta` stored, so an archive exported after the configuration
+/// changed on the source cannot leave the published records disagreeing with it.
+#[tokio::test]
+async fn import_publishes_the_imported_configuration_over_the_archives_records() {
+    let source = setup().await;
+    let token = access_jwt(&source.jwt_secret, DID);
+    let before = serde_json::json!({ "read": true, "write": false });
+    let own = seed_own_memberspace(&source, &token, member_policy(false, true), before).await;
+    let meta = export_meta(&source, &own, &token).await;
+
+    // The source's configuration moves on before its repo is exported.
+    let update = serde_json::json!({ "space": own, "policy": member_policy(true, true) });
+    let after = members_body(&own, serde_json::json!({ "read": true, "write": true }));
+    for (method, body) in [
+        ("com.atproto.space.updateSpace", update),
+        ("com.atproto.memberspace.putMembers", after),
+    ] {
+        assert_eq!(
+            send(&source, post(method, &token, body)).await,
+            StatusCode::OK
+        );
+    }
+    let repo = export_repo(&source, &own, DID, &token).await;
+    let archived_policy = stored_record(&source, &own, POLICY_COLLECTION, "self").await;
+    assert_eq!(archived_policy.unwrap()["policy"]["publicRead"], true);
+
+    let destination = deactivated_destination().await;
+    let dest_token = access_jwt(&destination.jwt_secret, DID);
+    for (method, archive) in [("importSpaceMeta", meta), ("importRepo", repo)] {
+        let (status, body) = import(&destination, method, &dest_token, archive).await;
+        assert_eq!(status, StatusCode::OK, "{method}: {body}");
+    }
+
+    let policy = stored_record(&destination, &own, POLICY_COLLECTION, "self")
+        .await
+        .unwrap();
+    assert_eq!(policy["policy"]["publicRead"], false);
+    assert_eq!(policy, configured_policy_record(&destination, &own).await);
+    assert_eq!(
+        stored_record(&destination, &own, MEMBER_COLLECTION, MEMBER).await,
+        Some(serde_json::json!({ "$type": MEMBER_COLLECTION, "read": true, "write": false })),
+    );
+    assert_eq!(
+        stored_record(&destination, &own, COLLECTION, "note").await,
+        stored_record(&source, &own, COLLECTION, "note").await,
+        "an ordinary record arrives unchanged"
+    );
+
+    let (imported, exported) = (
+        head(&destination, &own, DID).await,
+        head(&source, &own, DID).await,
+    );
+    assert_eq!(
+        digest(&imported),
+        records_digest(&destination, &own).await,
+        "the head covers the records the repo holds"
+    );
+    assert_ne!(digest(&imported), digest(&exported));
+    assert_eq!(
+        oplog_len(&destination, &own).await,
+        2,
+        "the oplog holds the two published records and nothing from the archive"
+    );
+}
+
+/// An archive that carries no policy or member record still imports, and the configuration's
+/// records are published into the repo.
+#[tokio::test]
+async fn import_publishes_configuration_records_the_archive_does_not_carry() {
+    let source = setup().await;
+    let token = access_jwt(&source.jwt_secret, DID);
+    let access = serde_json::json!({ "read": true, "write": false });
+    let own = seed_own_memberspace(&source, &token, member_policy(false, false), access).await;
+    let repo = export_repo(&source, &own, DID, &token).await;
+    assert_eq!(records_digest(&source, &own).await, {
+        let mut note = crypto::LtHash::new();
+        let index = crate::db::space_repos::list_record_index(&source.db, &own, DID)
+            .await
+            .unwrap();
+        assert_eq!(
+            index.len(),
+            1,
+            "the archive holds the ordinary record alone"
+        );
+        note.add(&crypto::format_set_hash_element(
+            COLLECTION,
+            "note",
+            &index[0].2,
+        ));
+        note.digest()
+    });
+
+    // Publishing turns on after the repo was exported, before the meta is.
+    let update = serde_json::json!({ "space": own, "policy": member_policy(false, true) });
+    assert_eq!(
+        send(
+            &source,
+            post("com.atproto.space.updateSpace", &token, update)
+        )
+        .await,
+        StatusCode::OK
+    );
+    let meta = export_meta(&source, &own, &token).await;
+
+    let destination = deactivated_destination().await;
+    let dest_token = access_jwt(&destination.jwt_secret, DID);
+    for (method, archive) in [("importSpaceMeta", meta), ("importRepo", repo)] {
+        let (status, body) = import(&destination, method, &dest_token, archive).await;
+        assert_eq!(status, StatusCode::OK, "{method}: {body}");
+    }
+
+    assert_eq!(
+        stored_record(&destination, &own, POLICY_COLLECTION, "self").await,
+        Some(configured_policy_record(&destination, &own).await),
+    );
+    assert!(stored_record(&destination, &own, MEMBER_COLLECTION, MEMBER)
+        .await
+        .is_some());
+    assert_eq!(
+        digest(&head(&destination, &own, DID).await),
+        digest(&head(&source, &own, DID).await),
+        "the import publishes the records an ordinary policy write does"
+    );
+    assert_eq!(oplog_len(&destination, &own).await, 2);
+}
+
+/// Only a space's host writes the published collections, so a member's archive that carries
+/// one loses it on import, and nothing is published in its place.
+#[tokio::test]
+async fn import_leaves_published_collections_out_of_a_members_repo() {
+    let source = setup().await;
+    let token = scoped_access_jwt(&source.jwt_secret, DID, GRANT);
+    assert_eq!(
+        send(
+            &source,
+            post(
+                "com.atproto.space.createRecord",
+                &token,
+                create_body("kept", "x")
+            )
+        )
+        .await,
+        StatusCode::OK
+    );
+    // No route writes this collection, so it is planted through the policy module's entry.
+    let space = parse_space_ref(SPACE).unwrap();
+    let planted = crate::space_record_write::SpaceWriteOp {
+        action: crate::space_record_write::SpaceWriteAction::Put,
+        collection: POLICY_COLLECTION.to_string(),
+        rkey: "self".to_string(),
+        value: Some(serde_json::json!({ "$type": POLICY_COLLECTION, "policy": {} })),
+    };
+    let mut tx = source.db.begin().await.unwrap();
+    crate::space_record_write::apply_space_writes_in_tx(&source, &mut tx, &space, DID, &[planted])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let destination = deactivated_destination().await;
+    let full = access_jwt(&destination.jwt_secret, DID);
+    let (status, body) = migrate(&source, &destination, &full).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let index = crate::db::space_repos::list_record_index(&destination.db, SPACE, DID)
+        .await
+        .unwrap();
+    assert_eq!(index.len(), 1);
+    assert_eq!(index[0].1, "kept");
+    let imported = head(&destination, SPACE, DID).await;
+    assert_eq!(digest(&imported), records_digest(&destination, SPACE).await);
+    assert_ne!(digest(&imported), digest(&head(&source, SPACE, DID).await));
+    assert_eq!(oplog_len(&destination, SPACE).await, 0);
 }
 
 /// An operator takedown of the space (ADR-0035) stops serving it, and an export is serving: the
