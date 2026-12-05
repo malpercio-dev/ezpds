@@ -6,12 +6,13 @@
 //! `MethodNotImplemented`, the same response a PDS that never implemented spaces gives.
 
 use axum::{
-    extract::FromRef,
-    middleware::map_response,
+    extract::{FromRef, Request},
+    middleware::{from_fn, map_response, Next},
+    response::Response,
     routing::{get, post},
     Router,
 };
-use common::SpacesConfig;
+use common::{ApiErrorParts, SpacesConfig};
 use custos_core::CoreState;
 
 use crate::routes::*;
@@ -139,6 +140,30 @@ where
             "/xrpc/com.atproto.memberspace.removeMembers",
             post(memberspace_remove_members),
         )
+        .layer(from_fn(log_refusal))
+}
+
+/// Log every refused request on the Spaces surface: the request target and the error it got.
+/// The surface is alpha and its callers are third-party apps, so why one gave up has to be
+/// readable from this server's log. The proxy's request log has the status but neither the
+/// query, which names the space, nor the error code.
+async fn log_refusal(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let target = request.uri().to_string();
+    let response = next.run(request).await;
+    if response.status().is_client_error() {
+        if let Some(parts) = response.extensions().get::<ApiErrorParts>() {
+            tracing::info!(
+                %method,
+                %target,
+                status = response.status().as_u16(),
+                error = ?parts.code,
+                message = %parts.message,
+                "space request refused"
+            );
+        }
+    }
+    response
 }
 
 /// The `/v1/*` (no-CORS) half: the operator's per-space moderation pair, registered regardless of
