@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Changes are collected in `changelog.d/` during development and inserted here when
 `just set-version` prepares a release. There is intentionally no `Unreleased` section.
 
+## [0.21.0] - 2026-12-04
+
+### Added
+
+- Operators can re-anchor firehose consumers to an account's real repo head: `POST /v1/admin/accounts/{id}/resync` emits one `#sync` event for an active account and records the action in the admin audit log.
+
+- The operator console can resync an account's repo: the account detail screen has a "Repo resync" action that emits one `#sync` event and shows the returned `rev` and `seq`. When the server refuses the resync, the console shows the server's reason.
+
+
+### Changed
+
+- The Atproto Spaces conformance target is now the upstream release `@atproto/pds@0.6.0`, the first release that contains Spaces. The vendored Spaces lexicons match that release. Server behavior is unchanged.
+
+- The sign-in permission screen now marks a space authority whose handle cannot be verified as unverified and always shows its DID, in the browser and in Obsign. A space type title longer than 64 bytes is no longer shown: the row falls back to another title or to the type's identifier.
+
+
+### Fixed
+
+- The OAuth token response now names the account in a `space:` scope granted for `authority=self`, as the reference authorization server does. Apps that read the user's DID out of the granted scope (for example comail) no longer abandon the session after sign-in.
+
+- The PDS recovers by itself after a full disk: a database connection that SQLite left out of step with a failed transaction is now replaced, where before every later write failed with `database is locked` or was acknowledged and then lost until a restart.
+
+- `submitPlcOperation` refuses a PLC operation that omits or replaces the Spaces KEM key the server holds for the account (400 `IncorrectKemKey`), so a client-built operation can no longer unpublish the key and block the account's space writes.
+
+- Firehose `#commit` frames now carry the unchanged MST nodes a Sync 1.1 consumer reads to verify the commit, so verifying consumers such as Jetstream no longer drop bulk deletes.
+
+
 ## [0.20.2] - 2026-12-04
 
 ### Fixed
