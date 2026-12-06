@@ -33,7 +33,8 @@ pub struct SpaceListBlobsParams {
 /// GET /xrpc/com.atproto.space.listBlobs
 ///
 /// CIDs ascending, deduplicated; the cursor is the last CID of a full page (a short page is
-/// the last one and carries none) — the reference's exact paging shape.
+/// the last one and carries none) — the reference's exact paging shape. A repo the account has
+/// never written to lists as empty (`views::load_repo` has the reason).
 pub async fn space_list_blobs(
     State(state): State<CoreState>,
     method: Method,
@@ -51,7 +52,6 @@ pub async fn space_list_blobs(
         &params.repo,
     )
     .await?;
-    crate::views::load_repo(&state, &space.uri, &params.repo).await?;
 
     let limit = params.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
 

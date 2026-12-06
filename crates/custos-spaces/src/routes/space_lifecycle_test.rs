@@ -1190,6 +1190,207 @@ async fn deleting_the_last_record_leaves_an_empty_repo() {
     assert!(rev > before);
 }
 
+/// What an app does before its first read of a space it creates: `createSpace` under a private
+/// memberspace policy that publishes nothing (so the authority's repo holds no record),
+/// `getDelegationToken`, then `authorizeSpaceSync` for a key of its own. Returns the state, the
+/// account's session token, the space, the key, and the space credential.
+async fn create_space_and_authorize() -> (CoreState, String, String, SpaceSigKey, String) {
+    let state = state_with_master_key().await;
+    let kp = seed_account_with_repo(&state.db, DID).await;
+    let token = access_jwt(&state.jwt_secret, DID);
+    let (state, token) = (&state, token.as_str());
+    // The delegation token and the credential are both verified against the `#atproto` key the
+    // account's DID document publishes; seeding published only its KEM key.
+    let mut doc = custos_db::dids::get_did_document(&state.db, DID)
+        .await
+        .unwrap()
+        .unwrap();
+    doc["verificationMethod"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": format!("{DID}#atproto"),
+            "type": "Multikey",
+            "controller": DID,
+            "publicKeyMultibase": kp.key_id.0.strip_prefix("did:key:").unwrap(),
+        }));
+    custos_db::dids::upsert_did_document(&state.db, DID, &doc)
+        .await
+        .unwrap();
+
+    let space = format!("at:space/{DID}/org.example.bucket/main");
+    let (status, body) = crate::test_support::send(
+        state,
+        post(
+            "com.atproto.space.createSpace",
+            token,
+            serde_json::json!({
+                "spaceType": "org.example.bucket",
+                "skey": "main",
+                "policy": { "$type": "com.atproto.memberspace.policy" },
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = crate::test_support::send(
+        state,
+        get(
+            &format!("com.atproto.space.getDelegationToken?space={space}"),
+            token,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let key = SpaceSigKey::generate();
+    let authorize = Request::builder()
+        .method(http::Method::POST)
+        .uri("/xrpc/com.atproto.space.authorizeSpaceSync")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::json!({
+                "space": space,
+                "credentialKey": key.key_id(),
+                "delegationToken": body["token"],
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, body) = crate::test_support::send(state, authorize).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let credential = body["credential"].as_str().unwrap().to_string();
+    (state.clone(), token.to_string(), space, key, credential)
+}
+
+/// A GET of `DID`'s repo under a space credential, asking for a MAC when `accept` is given.
+fn credential_get(
+    path: &str,
+    key: &SpaceSigKey,
+    credential: &str,
+    accept: Option<&str>,
+) -> Request<Body> {
+    let mut b = Request::builder()
+        .method(http::Method::GET)
+        .uri(format!("/xrpc/{path}"));
+    let headers = b.headers_mut().unwrap();
+    headers.extend(key.credential_headers(credential, DID));
+    if let Some(accept) = accept {
+        headers.insert("accept-signature", accept.parse().unwrap());
+    }
+    b.body(Body::empty()).unwrap()
+}
+
+/// An app's first read of a space it has just created, before the account has written to it:
+/// `listRecords` for one collection, metadata only, one row, under the space credential. The
+/// reference PDS answers an empty page, and an app that gets an error here stops.
+#[tokio::test]
+async fn the_first_list_records_after_create_space_is_an_empty_page() {
+    let (state, _, space, key, credential) = create_space_and_authorize().await;
+    assert!(crate::db::space_repos::get_repo(&state.db, &space, DID)
+        .await
+        .unwrap()
+        .is_none());
+
+    let (status, body) = crate::test_support::send(
+        &state,
+        credential_get(
+            &format!(
+                "com.atproto.space.listRecords?collection={COLLECTION}&excludeValues=true\
+&limit=1&repo={DID}&space={space}"
+            ),
+            &key,
+            &credential,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({ "records": [] }));
+}
+
+/// Every repo read of a repo never written to, under the account's own session and under a
+/// space credential: the reference PDS's answers. A list is empty, one item is not found, and
+/// a commit has no repo to describe (`views::load_repo`).
+#[tokio::test]
+async fn reads_of_an_unwritten_repo_answer_as_the_reference_does() {
+    use crypto::http_signature::{format_mac_request, MacProfile};
+
+    let (state, token, space, key, credential) = create_space_and_authorize().await;
+    let doc = custos_db::dids::get_did_document(&state.db, DID)
+        .await
+        .unwrap()
+        .unwrap();
+    let kem_key = custos_core::kem::published_kem_key(&doc).unwrap().0;
+
+    let q = format!("space={space}&repo={DID}");
+    const CID: &str = "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku";
+    let empty = |field: &str| (StatusCode::OK, serde_json::json!({ field: [] }));
+    let error = |name: &'static str| (StatusCode::BAD_REQUEST, serde_json::json!(name));
+    // The method, its query, the MAC profile a credential read must ask for, and the answer:
+    // a whole 200 body, or a 400's error name.
+    let table = [
+        ("listRecords", q.clone(), None, empty("records")),
+        ("listBlobs", q.clone(), None, empty("cids")),
+        (
+            "getBlob",
+            format!("{q}&cid={CID}"),
+            None,
+            error("BlobNotFound"),
+        ),
+        (
+            "getRecord",
+            format!("{q}&collection={COLLECTION}&rkey=a"),
+            Some(MacProfile::Record),
+            error("RecordNotFound"),
+        ),
+        (
+            "getLatestCommit",
+            q.clone(),
+            Some(MacProfile::Commit),
+            error("RepoNotFound"),
+        ),
+        (
+            "listRepoOps",
+            q.clone(),
+            Some(MacProfile::Commit),
+            error("RepoNotFound"),
+        ),
+        (
+            "getRepo",
+            q.clone(),
+            Some(MacProfile::Commit),
+            error("RepoNotFound"),
+        ),
+    ];
+
+    for (method, query, profile, (want_status, want)) in table {
+        let path = format!("com.atproto.space.{method}?{query}");
+        let accept = profile.map(|profile| {
+            let (key_share, _) = crypto::space_mac_encapsulate(&kem_key).unwrap();
+            format_mac_request(profile, &key_share).unwrap()
+        });
+        let requests = [
+            ("session", get(&path, &token)),
+            (
+                "credential",
+                credential_get(&path, &key, &credential, accept.as_deref()),
+            ),
+        ];
+        for (caller, request) in requests {
+            let (status, body) = crate::test_support::send(&state, request).await;
+            assert_eq!(status, want_status, "{method} by {caller}: {body}");
+            let got = if status == StatusCode::OK {
+                &body
+            } else {
+                &body["error"]
+            };
+            assert_eq!(*got, want, "{method} by {caller}: {body}");
+        }
+    }
+}
+
 /// On the authority's side, an emptied repo stays in the writer set `listWriters` answers, as a
 /// `repoWrite` at the empty-set digest.
 #[tokio::test]

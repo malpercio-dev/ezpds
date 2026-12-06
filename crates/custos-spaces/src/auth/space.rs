@@ -224,8 +224,9 @@ pub enum SpaceReader {
 ///
 /// * An **account credential** (OAuth or legacy session) reads only that account's own repo,
 ///   under a `read`/`read_self` grant. A caller naming someone else's repo gets the same
-///   `RepoNotFound` an absent repo gets, on purpose: whether a given account holds a repo in a
-///   space is not a fact a caller without read access to that space is entitled to learn.
+///   `RepoNotFound` an account this host does not have gets, on purpose: whether a given
+///   account holds a repo in a space is not a fact a caller without read access to that space
+///   is entitled to learn.
 /// * A **space credential** — `Authorization: Atproto-Space-Credential <credential>` plus its
 ///   signature — reads any repo in the space it names. Only the authority issues one, and only
 ///   after deciding the holder may read the space; a repo host keeps no member list of its own
@@ -484,8 +485,9 @@ fn other_space() -> ApiError {
     )
 }
 
-/// The `RepoNotFound` a space read answers with, whether the repo is absent or merely not the
-/// caller's. One reply for both, so the two cannot be told apart.
+/// The `RepoNotFound` a space read answers with: the repo is not the caller's, its account is
+/// not on this host, or a commit was asked of a repo never written to (`views::load_repo`).
+/// One reply for all three, so they cannot be told apart.
 pub fn repo_not_found(repo: &str) -> ApiError {
     ApiError::new(
         ErrorCode::RepoNotFound,

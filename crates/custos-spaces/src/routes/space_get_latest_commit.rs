@@ -21,7 +21,7 @@ pub struct SpaceGetLatestCommitParams {
 /// GET /xrpc/com.atproto.space.getLatestCommit
 ///
 /// The commit is unsigned; a requested MAC authenticates it (`space_mac`). `RepoNotFound` covers
-/// the member who has never written, too: with no rev and no state there is no commit.
+/// the member who has never written, too (`views::load_repo`).
 pub async fn space_get_latest_commit(
     State(state): State<CoreState>,
     method: Method,

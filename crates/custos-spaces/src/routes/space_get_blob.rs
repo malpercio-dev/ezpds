@@ -5,9 +5,10 @@
 //! Blobs upload once via `com.atproto.repo.uploadBlob` and are associated on reference, so
 //! this route serves the same stored bytes as the public `sync.getBlob` — but only to a caller
 //! the space read seam admits, and only for a blob some record in this `(space, repo)` still
-//! references. An unreferenced-but-stored blob, an unknown CID, and a CID owned by another
-//! account all read as the same `BlobNotFound`: whether an unreferenced blob exists is not a
-//! fact a space reader is entitled to learn (the reference's `isBlobInSpace` posture).
+//! references. An unreferenced-but-stored blob, an unknown CID, a CID owned by another
+//! account, and any CID in a repo never written to all read as the same `BlobNotFound`:
+//! whether an unreferenced blob exists is not a fact a space reader is entitled to learn (the
+//! reference's `isBlobInSpace` posture).
 
 use axum::body::Body;
 use axum::extract::State;
@@ -44,7 +45,6 @@ pub async fn space_get_blob(
         &params.repo,
     )
     .await?;
-    crate::views::load_repo(&state, &space.uri, &params.repo).await?;
 
     // Referenced-in-this-space gate, before any lookup that could leak existence.
     let referenced = crate::views::space_blob_cids(&state, &space.uri, &params.repo, None).await?;

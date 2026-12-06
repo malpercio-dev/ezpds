@@ -31,8 +31,7 @@ pub struct SpaceListRecordsParams {
 
 /// GET /xrpc/com.atproto.space.listRecords
 ///
-/// Throws `RepoNotFound` when the account holds no repo in the space. That does not distinguish
-/// a member who has never written from a non-member: a repo host tracks writers, not membership.
+/// A repo the account has never written to lists as empty (`views::load_repo` has the reason).
 pub async fn space_list_records(
     State(state): State<CoreState>,
     method: Method,
@@ -50,7 +49,6 @@ pub async fn space_list_records(
         &params.repo,
     )
     .await?;
-    require_repo(&state, &space.uri, &params.repo).await?;
 
     // The lexicon already rejects a `limit` outside [1, 1000], so this only applies the default.
     let limit = params.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
@@ -110,22 +108,4 @@ fn parse_cursor(cursor: &str) -> Result<(String, String), ApiError> {
         .split_once('/')
         .map(|(collection, rkey)| (collection.to_string(), rkey.to_string()))
         .ok_or_else(|| ApiError::new(ErrorCode::InvalidRequest, "malformed cursor"))
-}
-
-/// `RepoNotFound` unless the account actually holds a repo in the space.
-///
-/// Without this an unwritten repo would answer with an empty page, which reads to a syncer as
-/// "this repo is empty" rather than "there is no such repo" — the two are different facts, and
-/// only the second means stop.
-async fn require_repo(state: &CoreState, space_uri: &str, did: &str) -> Result<(), ApiError> {
-    let repo = crate::db::space_repos::get_repo(&state.db, space_uri, did)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, space = %space_uri, "failed to load space repo");
-            ApiError::new(ErrorCode::InternalError, "failed to list space records")
-        })?;
-    if repo.is_none() {
-        return Err(crate::auth::space::repo_not_found(did));
-    }
-    Ok(())
 }
