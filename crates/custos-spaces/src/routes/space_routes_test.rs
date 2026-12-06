@@ -515,6 +515,41 @@ async fn granular_oauth_grants_are_matched_against_the_operation() {
     }
 }
 
+/// A client that tracks the DPoP nonce reads it off every DPoP-authenticated response, the 4xx
+/// ones included: `getSpace` for a space that does not exist yet is the first call of a client
+/// that is about to create it.
+#[tokio::test]
+async fn a_dpop_authenticated_error_still_carries_the_nonce() {
+    let state = setup().await;
+    let key = crate::test_support::DpopProofKey::generate();
+    let token =
+        crate::test_support::cnf_bound_access_jwt(&state.jwt_secret, DID, &key.thumbprint());
+    let path = "/xrpc/com.atproto.space.getSpace";
+    let proof = key.proof("GET", &format!("{}{path}", state.config.public_url), &token);
+
+    let response = crate::test_support::test_app(state.clone())
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "{path}?space=at:space/{DID}/org.example.bucket/missing"
+                ))
+                .header(http::header::AUTHORIZATION, format!("DPoP {token}"))
+                .header("DPoP", proof)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let nonce = response.headers()["dpop-nonce"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(state.dpop_nonces.validate(&nonce));
+    assert_eq!(body_json(response).await["error"], "SpaceNotFound");
+}
+
 /// An app-password session, privileged or not, is refused on every account-session space and
 /// memberspace method, as the reference refuses it (`scopes: ACCESS_FULL`). One route per seam:
 /// write, read, the bare caller, the authority, the space-host access arm, and memberspace.

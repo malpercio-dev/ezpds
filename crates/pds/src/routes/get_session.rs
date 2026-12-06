@@ -538,6 +538,10 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::OK);
+        assert!(
+            response.headers().contains_key("dpop-nonce"),
+            "a DPoP-authenticated response hands the client the current nonce"
+        );
         let json = body_json(response).await;
         assert_eq!(json["did"], "did:plc:dpop");
     }

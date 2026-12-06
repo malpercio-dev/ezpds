@@ -68,7 +68,8 @@ impl<B> tower_http::trace::MakeSpan<B> for OtelMakeSpan {
 }
 
 /// The public surface (landing, `.well-known`, OAuth, agent registration, all XRPC, static
-/// assets): the shared stack, then the XRPC error dialect, then permissive CORS outermost.
+/// assets): the shared stack, then the XRPC error dialect, then the `DPoP-Nonce` response header
+/// ([`crate::auth::dpop_nonce_header`]), then permissive CORS outermost (which exposes it).
 ///
 /// The error-dialect boundary sits outside the shared layers, so a rate-limit 429 is re-shaped
 /// too, but inside CORS: `/xrpc/*` errors leave in the flat AT Protocol shape atproto clients
@@ -82,6 +83,10 @@ where
     internal_surface(router, state)
         .layer(axum::middleware::from_fn(
             crate::xrpc_error_shape::flatten_xrpc_errors,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::auth::dpop_nonce_header,
         ))
         .layer(CorsLayer::permissive())
 }

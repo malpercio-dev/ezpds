@@ -165,6 +165,58 @@ test('a DPoP-bound token presented as Bearer is refused', async () => {
   assertFlatXrpcError(asBearer.json, 'bearer-presented DPoP token');
 });
 
+test('REGRESSION: every DPoP-authenticated response carries a DPoP-Nonce the client can replay', async () => {
+  // REGRESSION: a client that tracks the server nonce reads it off each DPoP response, as the
+  // reference PDS sends it on every one. A confidential indigo-based client treated a resource
+  // response without the header as a failed call: it logged in, made one authenticated request,
+  // then revoked its tokens and reported the service unavailable. The response it gave up on
+  // was a 400, so the header must be on errors too, not just on a 200.
+  const { accessToken, key, tokenResponse } = await fullLogin(fixture, client, metadata);
+  assert.ok(tokenResponse, 'login must report the token response');
+
+  const ok = await xrpc(fixture.baseUrl, 'com.atproto.server.getSession', key, accessToken);
+  assert.equal(ok.status, 200, `the call must succeed: ${ok.text}`);
+  const nonce = ok.headers.get('dpop-nonce');
+  assert.ok(nonce, 'a DPoP-authenticated 200 must carry DPoP-Nonce');
+
+  // The next proof replays the nonce, as a tracking client does, and must be accepted.
+  const replayed = await xrpc(fixture.baseUrl, 'com.atproto.server.getSession', key, accessToken, {
+    nonce,
+  });
+  assert.equal(replayed.status, 200, `a proof carrying the issued nonce must work: ${replayed.text}`);
+  assert.ok(replayed.headers.get('dpop-nonce'), 'and the response hands out the nonce again');
+
+  // An authenticated call the server refuses: the session holds no grant for this space.
+  const refused = await xrpc(fixture.baseUrl, 'com.atproto.space.getSpace', key, accessToken, {
+    nonce,
+    query: `space=${encodeURIComponent(`at:space/${fixture.account.did}/org.example.bucket/missing`)}`,
+  });
+  assert.equal(refused.status, 403, `expected a refusal, got ${refused.status}: ${refused.text}`);
+  assertFlatXrpcError(refused.json, 'refused space read');
+  assert.ok(refused.headers.get('dpop-nonce'), 'a DPoP-authenticated 4xx must carry DPoP-Nonce');
+});
+
+test('a proof carrying a nonce the server never issued is challenged, not accepted', async () => {
+  // A nonce is optional on a resource request, but one that is sent must be current. The
+  // challenge is the RFC 9449 §9 shape clients retry on: 401, a `WWW-Authenticate: DPoP`
+  // header naming `use_dpop_nonce`, and a fresh nonce to retry with.
+  const { accessToken, key } = await fullLogin(fixture, client, metadata);
+
+  const res = await xrpc(fixture.baseUrl, 'com.atproto.server.getSession', key, accessToken, {
+    nonce: 'not-a-server-nonce',
+  });
+  assert.equal(res.status, 401);
+  assert.match(res.headers.get('www-authenticate') ?? '', /^DPoP .*error="use_dpop_nonce"/);
+  assert.equal(res.json?.error, 'use_dpop_nonce');
+  const fresh = res.headers.get('dpop-nonce');
+  assert.ok(fresh, 'the challenge must carry the nonce to retry with');
+
+  const retry = await xrpc(fixture.baseUrl, 'com.atproto.server.getSession', key, accessToken, {
+    nonce: fresh,
+  });
+  assert.equal(retry.status, 200, `the retry with the fresh nonce must succeed: ${retry.text}`);
+});
+
 test('an expired token is refused on a proxied endpoint too, not just a local one', async () => {
   // The error envelope is applied at the router seam, so a proxied NSID takes a different
   // code path to the same 401. A client hitting only appview reads must see the same string.

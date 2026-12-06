@@ -207,7 +207,7 @@ export async function xrpc(
   nsid: string,
   key: DpopKey,
   accessToken: string,
-  opts: { nonce?: string; scheme?: string; proxy?: string } = {},
+  opts: { nonce?: string; scheme?: string; proxy?: string; query?: string } = {},
 ): Promise<WireResponse> {
   const url = `${baseUrl}/xrpc/${nsid}`;
   const proof = await dpopProof(key, 'GET', url, {
@@ -215,7 +215,8 @@ export async function xrpc(
     accessToken,
   });
   return readResponse(
-    await fetch(url, {
+    // The query stays out of the proof: `htu` is the URL without it (RFC 9449 §4.3).
+    await fetch(opts.query ? `${url}?${opts.query}` : url, {
       headers: {
         // `scheme` is overridable so a test can present a DPoP-bound token as `Bearer`
         // and assert the server refuses it.

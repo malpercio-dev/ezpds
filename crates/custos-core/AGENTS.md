@@ -34,7 +34,7 @@ split is archived:
 src/
   lib.rs           — module list; re-exports `CoreState`, `FailedLoginStore`, `public_surface`, `internal_surface`
   state.rs         — `CoreState`: every field a core module reads or more than one feature reads. A feature's own fields live in its state, which embeds this one (`pds`'s `AppState`) and implements `FromRef<_> for CoreState`
-  layers.rs        — the one middleware stack (Trace → HTTP metrics → rate limiting), applied only through `public_surface` (+ XRPC error dialect + permissive CORS) or `internal_surface` (stack alone); `pds::app` and every feature's `test_app` (via `test_support::test_app`, which adds lexicon output validation) call them
+  layers.rs        — the one middleware stack (Trace → HTTP metrics → rate limiting), applied only through `public_surface` (+ XRPC error dialect + `DPoP-Nonce` response header + permissive CORS) or `internal_surface` (stack alone); `pds::app` and every feature's `test_app` (via `test_support::test_app`, which adds lexicon output validation) call them
   auth/            — the verification core plus the auth.md agent machinery the token endpoint and the agents surface share (table below); the OAuth server's response mode is `custos-oauth`'s; the Spaces seam is `custos-spaces`'
   test_support.rs  — `test-support` feature only: the test state constructor and shared fixtures (see "Tests from other crates")
   crawler.rs       — outbound `requestCrawl` notifier (`CoreState.crawlers`) — see section below
@@ -137,7 +137,7 @@ The family rosters, exemptions, and `RateLimit-*` header behavior: the module do
 
 | File | Pattern | Contents |
 |---|---|---|
-| `dpop.rs` | Mixed (unavoidable) | DPoP proof validation, nonce store — OAuth only |
+| `dpop.rs` | Mixed (unavoidable) | DPoP proof validation, the rotating server nonce (`DpopNonceRotator`), and `dpop_nonce_header` — the one place a `DPoP-Nonce` response header is added, applied by `public_surface` — OAuth only |
 | `extractors.rs` | Imperative Shell | `AuthenticatedUser` extractor + `authenticate_access`, the single authoritative access-auth path (RFC 9449 scheme ↔ `cnf.jkt` binding); `jwt::verify_access_token` is `pub(super)`, so nothing outside `auth` can bypass it — see module doc |
 | `guards.rs` | Imperative Shell | route-level auth guards (admin, session, pending-session, device) + `authenticate_account_owner`'s dual credential; queries `sessions`/`devices`/`admin_devices`, owns no schema — see module doc |
 | `issuer_trust.rs` | Mixed (unavoidable) | shared trusted-issuer verification for the two provider-signed auth.md tokens (ID-JAG + SET); also owns `REVOKED_EVENT_TYPE` — see module doc |

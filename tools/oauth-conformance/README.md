@@ -93,6 +93,11 @@ replay, and scope rejection. It also pins that PAR accepts a JSON body as well a
 atcute's browser client sends only JSON, and a form-only endpoint answered 415 before the
 login began.
 
+`resource-errors.test.ts` covers the flat XRPC error shapes a session depends on, and the
+`DPoP-Nonce` contract on the resource server: every DPoP-authenticated response (200 and 4xx)
+carries the header, a proof replaying it is accepted, and a proof carrying a nonce the server
+never issued gets the RFC 9449 `use_dpop_nonce` challenge.
+
 `connector.test.ts` covers the one exception to mandatory PAR and DPoP (ADR-0042): an MCP
 connector's plain authorization request and proof-less token exchange for a resource in
 `oauth.connector_resources`, the unbound Bearer token it yields (`aud`, five-minute lifetime,

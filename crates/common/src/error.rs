@@ -246,6 +246,10 @@ pub enum ErrorCode {
     /// the reference raises its "Bad token scope" as `InvalidRequestError`.
     #[serde(rename = "InvalidToken")]
     BadTokenScope,
+    /// A DPoP proof at a resource endpoint carried a server nonce outside the acceptance
+    /// window (RFC 9449 §9). The wire name is the OAuth error code, as the reference sends it.
+    #[serde(rename = "use_dpop_nonce")]
+    UseDpopNonce,
     // Codes for endpoints/designs not yet shipped (tiers, did:web self-service, device
     // leases, Shamir recovery, etc.) are catalogued in docs/provisioning-api-spec.md's
     // status-code appendix; add them here as those designs actually land.
@@ -344,6 +348,7 @@ impl ErrorCode {
             ErrorCode::CredentialRevoked => "CredentialRevoked",
             ErrorCode::InvalidCredential => "InvalidCredential",
             ErrorCode::BadTokenScope => "InvalidToken",
+            ErrorCode::UseDpopNonce => "use_dpop_nonce",
         }
     }
 
@@ -430,6 +435,7 @@ impl ErrorCode {
             ErrorCode::CredentialRevoked => 401,
             ErrorCode::InvalidCredential => 400,
             ErrorCode::BadTokenScope => 400,
+            ErrorCode::UseDpopNonce => 401,
         }
     }
 }
@@ -750,6 +756,7 @@ mod tests {
             (ErrorCode::CredentialRevoked, 401),
             (ErrorCode::InvalidCredential, 400),
             (ErrorCode::BadTokenScope, 400),
+            (ErrorCode::UseDpopNonce, 401),
         ];
         for (code, expected) in cases {
             assert_eq!(code.status_code(), expected, "wrong status for {code:?}");

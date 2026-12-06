@@ -183,6 +183,10 @@ test('a full flow issues a DPoP-bound session and reaches an authenticated endpo
 
   const token = exchange.final;
   assert.equal(token.status, 200, `token exchange must succeed: ${token.text}`);
+  assert.ok(
+    token.headers.get('dpop-nonce'),
+    'the token response must carry DPoP-Nonce: a client seeds its resource-server nonce from it',
+  );
 
   // REGRESSION: the atproto profile requires the account DID in `sub`. Omitting it 500'd
   // tangled.org's callback (see project memory: oauth-token-sub-did).
@@ -352,6 +356,10 @@ test('a PAR DPoP proof is accepted, but the password consent path drops the bind
     { dpopKey: flowKey },
   );
   assert.equal(pushed.status, 201, `a PAR carrying a DPoP proof must succeed: ${pushed.text}`);
+  assert.ok(
+    pushed.headers.get('dpop-nonce'),
+    'a PAR that carried a proof must answer with DPoP-Nonce, as the reference does',
+  );
 
   const approval = await approveConsent(
     fixture.baseUrl,
