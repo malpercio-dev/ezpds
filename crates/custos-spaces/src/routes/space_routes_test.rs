@@ -257,8 +257,12 @@ async fn apply_writes_is_atomic_and_enforces_per_op_preconditions() {
             .unwrap(),
     )
     .await;
-    assert_eq!(
-        listed["error"], "RepoNotFound",
+    assert_eq!(listed["records"], serde_json::json!([]), "{listed}");
+    assert!(
+        crate::db::space_repos::get_repo(&state.db, SPACE, DID)
+            .await
+            .unwrap()
+            .is_none(),
         "the failed batch created no repo at all"
     );
 

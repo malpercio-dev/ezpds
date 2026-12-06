@@ -31,7 +31,6 @@ docs {
   changed.
 
   Ordered by (collection, rkey), descending unless "reverse=true". The cursor is opaque; a
-  page shorter than "limit" is the last one and carries none. An account holding no repo in
-  the space returns 400 RepoNotFound, which does not distinguish a member who has never
-  written from a non-member.
+  page shorter than "limit" is the last one and carries none. A repo the account has
+  never written to lists as empty (200, no records), as on the reference PDS.
 }

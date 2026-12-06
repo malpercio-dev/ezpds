@@ -121,9 +121,18 @@ pub fn lex_bytes(bytes: &[u8]) -> serde_json::Value {
 
 // ── repo head + commit ───────────────────────────────────────────────────────
 
-/// Load the repo head, or the shared `RepoNotFound` when the account holds no repo in the
+/// Load the repo head, or the shared `RepoNotFound` when the account has never written to the
 /// space. That does not distinguish a member who has never written from a non-member: a repo
 /// host tracks writers, not membership.
+///
+/// Only the reads that answer with a commit call this (`getLatestCommit`, `listRepoOps`,
+/// `getRepo`): with no rev and no state there is no commit to give. The reads that answer with
+/// a list or one item do not, and treat a repo with no head as empty, as the reference PDS
+/// does: `listRecords` and `listBlobs` return an empty page, `getRecord` is `RecordNotFound`,
+/// and `getBlob` is `BlobNotFound`. An app's first read of a space it has just created is a
+/// `listRecords`, and it takes `RepoNotFound` there for a failed host. The seam has already
+/// decided whose repo the caller may name (`auth::space::authenticate_space_read`), so an
+/// empty answer tells the caller nothing that the seam withholds.
 pub async fn load_repo(
     state: &CoreState,
     space_uri: &str,
