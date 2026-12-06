@@ -1205,12 +1205,15 @@ async fn create_space_and_authorize() -> (CoreState, String, String, SpaceSigKey
         .await
         .unwrap()
         .unwrap();
-    doc["verificationMethod"].as_array_mut().unwrap().push(serde_json::json!({
-        "id": format!("{DID}#atproto"),
-        "type": "Multikey",
-        "controller": DID,
-        "publicKeyMultibase": kp.key_id.0.strip_prefix("did:key:").unwrap(),
-    }));
+    doc["verificationMethod"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": format!("{DID}#atproto"),
+            "type": "Multikey",
+            "controller": DID,
+            "publicKeyMultibase": kp.key_id.0.strip_prefix("did:key:").unwrap(),
+        }));
     custos_db::dids::upsert_did_document(&state.db, DID, &doc)
         .await
         .unwrap();
@@ -1330,7 +1333,12 @@ async fn reads_of_an_unwritten_repo_answer_as_the_reference_does() {
     let table = [
         ("listRecords", q.clone(), None, empty("records")),
         ("listBlobs", q.clone(), None, empty("cids")),
-        ("getBlob", format!("{q}&cid={CID}"), None, error("BlobNotFound")),
+        (
+            "getBlob",
+            format!("{q}&cid={CID}"),
+            None,
+            error("BlobNotFound"),
+        ),
         (
             "getRecord",
             format!("{q}&collection={COLLECTION}&rkey=a"),
