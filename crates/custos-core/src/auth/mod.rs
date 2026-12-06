@@ -23,8 +23,8 @@ pub use bearer::extract_bearer_token;
 // Re-export the public API so callers don't need to know the internal layout.
 pub use agent_assertion::{new_claim_poll_tracker, ClaimPollTracker};
 pub use dpop::{
-    validate_dpop_for_par, validate_dpop_for_token_endpoint, DpopNonceRotator, DpopNonces,
-    DpopTokenEndpointError,
+    dpop_nonce_header, validate_dpop_for_par, validate_dpop_for_token_endpoint, DpopNonceRotator,
+    DpopNonces, DpopTokenEndpointError, DPOP_NONCE_HEADER,
 };
 pub use extractors::{authenticate_access, AuthenticatedUser};
 pub use jwt::AuthScope;
@@ -592,6 +592,111 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
         let json = json_body(resp).await;
         assert_eq!(json["error"]["code"], "INVALID_TOKEN");
+    }
+
+    /// `/xrpc/protected` on the public surface with a DPoP-bound token for a fresh key, so the
+    /// nonce tests see the response headers and the flat XRPC error a client sees.
+    fn nonce_fixture(state: &CoreState) -> (Router, test_support::DpopProofKey, String, String) {
+        let dpop_key = test_support::DpopProofKey::generate();
+        let token = mint_token(
+            "did:plc:alice",
+            "com.atproto.access",
+            3600,
+            &state.jwt_secret,
+            Some(serde_json::json!({ "jkt": dpop_key.thumbprint() })),
+        );
+        let routes = Router::new().route(
+            "/xrpc/protected",
+            get(|user: AuthenticatedUser| async move { user.did.to_string() }),
+        );
+        let app = crate::public_surface(routes, state).with_state(state.clone());
+        let htu = format!("{}/xrpc/protected", state.config.public_url);
+        (app, dpop_key, token, htu)
+    }
+
+    fn dpop_get(token: &str, proof: String) -> Request<Body> {
+        Request::builder()
+            .uri("/xrpc/protected")
+            .header("Authorization", format!("DPoP {token}"))
+            .header("DPoP", proof)
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn dpop_response_carries_a_nonce_the_next_proof_may_replay() {
+        let state = test_state().await;
+        let (app, dpop_key, token, htu) = nonce_fixture(&state);
+
+        // No nonce in the proof: still accepted, and the response hands one out.
+        let resp = app
+            .clone()
+            .oneshot(dpop_get(&token, dpop_key.proof("GET", &htu, &token)))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let nonce = resp.headers()["dpop-nonce"].to_str().unwrap().to_string();
+        assert!(state.dpop_nonces.validate(&nonce));
+
+        let replay = dpop_key.proof_with_nonce("GET", &htu, &token, &nonce);
+        let resp = app.oneshot(dpop_get(&token, replay)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(resp.headers().contains_key("dpop-nonce"));
+    }
+
+    #[tokio::test]
+    async fn dpop_proof_with_unknown_nonce_gets_use_dpop_nonce_challenge() {
+        let state = test_state().await;
+        let (app, dpop_key, token, htu) = nonce_fixture(&state);
+
+        let proof = dpop_key.proof_with_nonce("GET", &htu, &token, "not-a-server-nonce");
+        let resp = app.oneshot(dpop_get(&token, proof)).await.unwrap();
+
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        let challenge = resp.headers()["www-authenticate"].to_str().unwrap();
+        assert!(challenge.starts_with("DPoP "), "{challenge}");
+        assert!(
+            challenge.contains(r#"error="use_dpop_nonce""#),
+            "{challenge}"
+        );
+        let fresh = resp.headers()["dpop-nonce"].to_str().unwrap().to_string();
+        assert!(state.dpop_nonces.validate(&fresh));
+        assert_eq!(json_body(resp).await["error"], "use_dpop_nonce");
+    }
+
+    #[tokio::test]
+    async fn dpop_error_response_carries_a_nonce_and_plain_bearer_gets_none() {
+        let state = test_state().await;
+        let (app, dpop_key, token, htu) = nonce_fixture(&state);
+
+        // A DPoP request that fails authentication (wrong method in the proof).
+        let resp = app
+            .clone()
+            .oneshot(dpop_get(&token, dpop_key.proof("POST", &htu, &token)))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert!(resp.headers().contains_key("dpop-nonce"));
+
+        // No proof header on the request: no nonce on the response.
+        let bearer = mint_token(
+            "did:plc:alice",
+            "com.atproto.access",
+            3600,
+            &state.jwt_secret,
+            None,
+        );
+        let req = Request::builder()
+            .uri("/xrpc/protected")
+            .header("Authorization", format!("Bearer {bearer}"))
+            .header("origin", "https://client.example")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(!resp.headers().contains_key("dpop-nonce"));
+        // A browser client can read the header: the CORS layer exposes every header.
+        assert_eq!(resp.headers()["access-control-expose-headers"], "*");
     }
 
     #[tokio::test]

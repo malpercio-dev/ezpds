@@ -711,6 +711,18 @@ impl DpopProofKey {
         self.proof_full(htm, htu, Some(access_token), None, Some(iat))
     }
 
+    /// Like [`DpopProofKey::proof`], carrying a server `nonce` — a resource-endpoint proof from
+    /// a client that replays the `DPoP-Nonce` it was last handed.
+    pub fn proof_with_nonce(
+        &self,
+        htm: &str,
+        htu: &str,
+        access_token: &str,
+        nonce: &str,
+    ) -> String {
+        self.proof_full(htm, htu, Some(access_token), Some(nonce), None)
+    }
+
     /// The raw signing key, for callers that need to hand-build a proof this API doesn't shape
     /// (e.g. a malformed `typ` or `jti`) while still sharing the same keypair.
     pub fn signing_key(&self) -> &p256::ecdsa::SigningKey {

@@ -208,6 +208,7 @@ pub fn authenticate_access(
             state.config.issuer(),
             claims.cnf.as_ref().and_then(|c| c.jkt.as_deref()),
             token_str,
+            &state.dpop_nonces,
         )?;
     }
 

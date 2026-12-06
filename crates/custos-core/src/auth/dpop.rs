@@ -36,7 +36,8 @@ struct DPopClaims {
     /// endpoints. See the posture notes on `validate_dpop` /
     /// `validate_dpop_for_token_endpoint`.
     jti: String,
-    /// Server-issued DPoP nonce (RFC 9449 §8). Required at the token endpoint.
+    /// Server-issued DPoP nonce (RFC 9449 §8). Required at the token and revocation
+    /// endpoints; optional, but validated when present, at PAR and resource endpoints.
     #[serde(default)]
     nonce: Option<String>,
     /// Access token hash (RFC 9449 §4.3). Required at resource endpoints.
@@ -144,6 +145,40 @@ impl DpopNonceRotator {
         }
         ok
     }
+
+    /// Whether a proof's `nonce` claim is acceptable where the nonce is optional (PAR and
+    /// resource endpoints): absent passes, present must be inside the acceptance window.
+    fn accepts_optional(&self, claim: Option<&str>) -> bool {
+        match claim {
+            None | Some("") => true,
+            Some(nonce) => self.validate(nonce),
+        }
+    }
+}
+
+/// Response header carrying the server nonce (RFC 9449 §8).
+pub const DPOP_NONCE_HEADER: &str = "dpop-nonce";
+
+/// Add the current `DPoP-Nonce` to the response of every request that carried a `DPoP` proof
+/// header, success and error alike (RFC 9449 §8.2), unless the handler already set one.
+///
+/// Applied once, in [`crate::public_surface`], so the OAuth endpoints and every DPoP-authenticated
+/// resource route agree. A client that tracks the nonce (the reference `@atproto/oauth-client`,
+/// indigo) expects it on each DPoP response, and at least one aborts its session without it.
+pub async fn dpop_nonce_header(
+    axum::extract::State(state): axum::extract::State<crate::CoreState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let carried_proof = request.headers().contains_key("DPoP");
+    let mut response = next.run(request).await;
+    if carried_proof && !response.headers().contains_key(DPOP_NONCE_HEADER) {
+        // The nonce is base64url, so it always parses as a header value.
+        if let Ok(value) = axum::http::HeaderValue::from_str(&state.dpop_nonces.issue()) {
+            response.headers_mut().insert(DPOP_NONCE_HEADER, value);
+        }
+    }
+    response
 }
 
 /// Current Unix time in seconds.
@@ -168,8 +203,8 @@ pub enum DpopTokenEndpointError {
     MissingHeader,
     /// DPoP proof is syntactically or semantically invalid.
     InvalidProof(&'static str),
-    /// Nonce is missing or outside the acceptance window — fresh nonce included for the
-    /// response header.
+    /// Nonce is outside the acceptance window, or missing where one is required — fresh
+    /// nonce included for the response header.
     UseNonce(String),
 }
 
@@ -346,15 +381,17 @@ fn check_dpop_freshness(iat: i64) -> Result<(), FreshnessError> {
 /// Validate a DPoP proof presented at the PAR endpoint and return the JWK thumbprint.
 ///
 /// Like [`validate_dpop_for_token_endpoint`] (same prologue: typ/crv/alg/signature,
-/// `htm`/`htu`, `jti` presence, freshness) but with **no server-nonce requirement**: a PAR
+/// `htm`/`htu`, `jti` presence, freshness) but the **server nonce is optional**: a PAR
 /// is usually a flow's first contact, so the client cannot yet hold a nonce, and the proof
 /// here only *asserts the client's own key* for `dpop_jkt` binding (RFC 9449 §10) — there
 /// is nothing an attacker gains by replaying it, unlike at the token endpoint where the
-/// nonce gates actual token issuance.
+/// nonce gates actual token issuance. A nonce that is present must still be a valid one;
+/// a stale one gets `UseNonce` so the client retries with the current value.
 pub fn validate_dpop_for_par(
     dpop_token: &str,
     htm: &str,
     htu: &str,
+    nonces: &DpopNonceRotator,
 ) -> Result<String, DpopTokenEndpointError> {
     let proof = verify_dpop_proof_prologue(dpop_token)
         .map_err(|e| DpopTokenEndpointError::InvalidProof(e.token_endpoint_message()))?;
@@ -373,6 +410,9 @@ pub fn validate_dpop_for_par(
         FreshnessError::ClockError => DpopTokenEndpointError::InvalidProof("system clock error"),
         FreshnessError::Stale => DpopTokenEndpointError::InvalidProof("DPoP proof stale"),
     })?;
+    if !nonces.accepts_optional(claims.nonce.as_deref()) {
+        return Err(DpopTokenEndpointError::UseNonce(nonces.issue()));
+    }
 
     jwk_thumbprint(&proof.header.jwk)
         .map_err(|_| DpopTokenEndpointError::InvalidProof("JWK thumbprint computation failed"))
@@ -453,6 +493,14 @@ pub fn validate_dpop_for_token_endpoint(
 /// - `iat` is within the 60-second freshness window
 /// - the token's `cnf.jkt` matches the computed JWK thumbprint
 /// - `ath` claim is present and matches the token
+/// - `nonce`, when present, is a valid server nonce (see Nonce below)
+///
+/// # Nonce
+///
+/// The server nonce is **optional** at resource endpoints: a proof without one is accepted, so
+/// clients that never track it keep working. A proof that carries one outside the acceptance
+/// window is refused with 401 `use_dpop_nonce` and a `WWW-Authenticate: DPoP` challenge
+/// (RFC 9449 §9); the fresh value rides on the response via [`dpop_nonce_header`].
 ///
 /// # Replay
 ///
@@ -471,6 +519,7 @@ pub(super) fn validate_dpop(
     public_url: &str,
     bound_jkt: Option<&str>,
     bound_token_str: &str,
+    nonces: &DpopNonceRotator,
 ) -> Result<String, ApiError> {
     let invalid = || ApiError::new(ErrorCode::InvalidToken, "DPoP proof invalid");
 
@@ -566,6 +615,16 @@ pub(super) fn validate_dpop(
         }
         FreshnessError::Stale => ApiError::new(ErrorCode::InvalidToken, "DPoP proof is stale"),
     })?;
+
+    // Last, so only a proof that is otherwise valid for this token learns it needs a new nonce.
+    if !nonces.accepts_optional(dpop_claims.nonce.as_deref()) {
+        return Err(
+            ApiError::new(ErrorCode::UseDpopNonce, "DPoP nonce mismatch").with_header(
+                "www-authenticate",
+                r#"DPoP algs="ES256", error="use_dpop_nonce", error_description="DPoP nonce mismatch""#,
+            ),
+        );
+    }
 
     Ok(dpop_claims.jti)
 }

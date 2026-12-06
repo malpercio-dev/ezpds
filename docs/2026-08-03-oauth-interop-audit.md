@@ -108,6 +108,13 @@ against (wallet, tangled after the `sub` fix).
     nonce scheme on the resource server too (clients track nonces per-AS *and* per-PDS). Being
     lenient here is survivable, but clients that expect a `DPoP-Nonce` header to appear on
     resource responses (python cookbook pattern) never see one.
+    **Fixed 2026-12-06.** This gap was not survivable: a confidential indigo-based client
+    (comail) treats a DPoP resource response with no `DPoP-Nonce` as a failed call, so it
+    revoked its session after its first authenticated request. A bisect against the reference
+    isolated the header as the only cause. Custos now sends `DPoP-Nonce` on every response to
+    a request that carried a proof (resource routes, PAR, token, revoke), and validates a
+    nonce that a PAR or resource proof carries. The nonce stays optional at PAR and resource
+    endpoints, and required at token and revoke. Rationale: the `auth/dpop.rs` item docs.
 
 ### P2 — robustness / scale
 

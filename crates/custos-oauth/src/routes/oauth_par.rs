@@ -74,7 +74,8 @@ pub struct PARResponse {
 /// Unlike the token endpoint, a proof here is **not** required to carry a server nonce: a
 /// PAR is typically a flow's first contact, so the client cannot hold one yet, and the proof
 /// only asserts the client's own key rather than authorizing issuance. Requiring a nonce
-/// here is a known interop trap (bluesky-social/atproto#3078).
+/// here is a known interop trap (bluesky-social/atproto#3078). A nonce that is sent must be
+/// current: a stale one is answered `use_dpop_nonce` with a fresh `DPoP-Nonce`.
 async fn resolve_par_dpop_jkt(
     state: &CoreState,
     headers: &HeaderMap,
@@ -91,13 +92,26 @@ async fn resolve_par_dpop_jkt(
     let par_url = format!("{}/oauth/par", state.config.issuer());
     let proven_jkt = match headers.get("DPoP").and_then(|v| v.to_str().ok()) {
         Some(proof) => {
-            match custos_core::auth::validate_dpop_for_par(proof, "POST", &par_url) {
+            match custos_core::auth::validate_dpop_for_par(
+                proof,
+                "POST",
+                &par_url,
+                &state.dpop_nonces,
+            ) {
                 Ok(jkt) => Some(jkt),
                 Err(custos_core::auth::DpopTokenEndpointError::InvalidProof(msg)) => {
                     return Err(OAuthTokenError::new("invalid_dpop_proof", msg).into_response());
                 }
-                // `validate_dpop_for_par` never asks for a nonce and never reports a missing
-                // header (one was present to get here).
+                Err(custos_core::auth::DpopTokenEndpointError::UseNonce(fresh_nonce)) => {
+                    return Err(OAuthTokenError::with_nonce(
+                        "use_dpop_nonce",
+                        "DPoP nonce mismatch",
+                        fresh_nonce,
+                    )
+                    .into_response());
+                }
+                // `validate_dpop_for_par` never reports a missing header (one was present to
+                // get here).
                 Err(_) => {
                     return Err(
                         OAuthTokenError::new("invalid_dpop_proof", "DPoP proof invalid")
@@ -423,6 +437,60 @@ mod tests {
             "request_uri must use the OAuth PAR URN scheme"
         );
         assert_eq!(json["expires_in"].as_u64(), Some(60));
+    }
+
+    async fn par_with_proof(
+        state: &custos_core::CoreState,
+        nonce: Option<&str>,
+    ) -> axum::response::Response {
+        let key = custos_core::test_support::DpopProofKey::generate();
+        let proof = key.proof_with("POST", "https://test.example.com/oauth/par", nonce, None);
+        test_app(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/oauth/par")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .header("DPoP", proof)
+                    .body(Body::from(par_body(&[])))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn post_par_with_a_proof_hands_out_a_nonce_and_accepts_it_back() {
+        let state = test_state().await;
+        register_client(&state).await;
+
+        // First contact: no nonce yet, still accepted.
+        let first = par_with_proof(&state, None).await;
+        assert_eq!(first.status(), StatusCode::CREATED);
+        let nonce = first.headers()["dpop-nonce"].to_str().unwrap().to_string();
+
+        let second = par_with_proof(&state, Some(&nonce)).await;
+        assert_eq!(second.status(), StatusCode::CREATED);
+        assert!(second.headers().contains_key("dpop-nonce"));
+    }
+
+    #[tokio::test]
+    async fn post_par_answers_an_unknown_nonce_with_use_dpop_nonce() {
+        let state = test_state().await;
+        register_client(&state).await;
+
+        let response = par_with_proof(&state, Some("not-a-server-nonce")).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let fresh = response.headers()["dpop-nonce"]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(state.dpop_nonces.validate(&fresh));
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"], "use_dpop_nonce");
     }
 
     #[tokio::test]
