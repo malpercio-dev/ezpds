@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Changes are collected in `changelog.d/` during development and inserted here when
 `just set-version` prepares a release. There is intentionally no `Unreleased` section.
 
+## [0.21.1] - 2026-12-05
+
+### Changed
+
+- A refused request on the Spaces surface is now logged with its target and error code, so an operator can see why a third-party app was turned away.
+
+- Importing a space repo during account migration (`com.atproto.space.importRepo`) no longer takes the archive's published policy and member records. The server publishes them again in the authority's repo from the configuration that `com.atproto.space.importSpaceMeta` stored, so the published records always match the imported configuration. This matches the upstream reference at `@atproto/pds@0.6.0`.
+
+
+### Fixed
+
+- Every response to a request that carried a DPoP proof now has a `DPoP-Nonce` header: authenticated XRPC calls (success and error alike) and `POST /oauth/par`, as well as the token and revocation endpoints that already sent it. A third-party OAuth client that tracks the server nonce no longer abandons its session after its first authenticated call. A proof at PAR or a resource endpoint may carry the nonce. A nonce that is not current is answered with the standard `use_dpop_nonce` challenge. A proof with no nonce is accepted there as before.
+
+- `com.atproto.space.listRecords` and `com.atproto.space.listBlobs` now return an empty page for a repo the account has not written to yet, and `com.atproto.space.getBlob` returns `BlobNotFound`. All three returned `RepoNotFound` before. The answers match the reference PDS, so an app that lists a space right after it creates the space no longer stops at that call. `getLatestCommit`, `listRepoOps`, and `getRepo` still return `RepoNotFound` for such a repo, as the reference does.
+
+- A repo commit, account-status change, or `#sync` is no longer sent to live `subscribeRepos` subscribers unless its database transaction is the one that makes it durable. The server now refuses the write with a 500 when the pooled connection is still inside an earlier transaction, instead of acknowledging it and broadcasting an event that never reaches the repo or the replay log. The pool fix in v0.21.0 already removed the known way a connection got into that state after a full disk.
+
+
 ## [0.21.0] - 2026-12-04
 
 ### Added
