@@ -214,10 +214,9 @@ pub async fn xrpc_handler(
     {
         // Always caller-controlled, so the request routes through the redirect-disabled,
         // SSRF-resolving hardened client. `moderation` keeps its own label (it always
-        // resolves this way); every other header-routed request gets the bounded
-        // `header_target` label instead of the raw destination, per the metrics cardinality
-        // rule — an `app.bsky.*`/`chat.bsky.*` call that overrode its namespace's default, or
-        // a `HeaderNamed` third-party NSID that has no default to override.
+        // resolves this way); an `app.bsky.*`/`chat.bsky.*` request that used a header to
+        // override its namespace's default gets the bounded `header_target` label instead
+        // of the raw destination, per the metrics cardinality rule.
         Some(target) => {
             let label = if matches!(upstream, ProxyUpstream::Moderation) {
                 "moderation"
