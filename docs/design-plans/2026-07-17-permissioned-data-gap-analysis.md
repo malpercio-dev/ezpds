@@ -1,6 +1,6 @@
 # Atproto Spaces (proposal 0016, née Permissioned Data) — Custos Gap Analysis
 
-**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27, 2026-12-04 (weekly watch) · 2026-12-04 (pin moved to `@atproto/pds@0.6.0`)
+**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27, 2026-12-04, 2026-12-11 (weekly watch) · 2026-12-04 (pin moved to `@atproto/pds@0.6.0`)
 **Status:** Research / gap analysis — updated for the alpha; implementation green-lit for Phase 0
 **Sources:**
 - [0016 proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) (canonical; kept in sync with the reference implementation as of the alpha; last diffed against commit `9624615`, the beta text)
@@ -772,6 +772,55 @@ the policy and member records from the same configuration, so republishing
 them changes nothing. The reference ran with `PDS_SPACES_MIGRATION`
 at its default, `enabled`, so the `complete` branch of difference 2 was not
 exercised.
+
+### 2026-12-11 weekly watch (proposals repo still at `9624615`; atproto `@atproto/pds@0.6.4`…`0.6.6`, `@atproto/space@0.1.1`) — past the pin
+
+The proposal did not change: `0016-permissioned-data/` is still at
+`9624615`. Upstream released `@atproto/pds@0.6.4` (`7d01142`), `0.6.5`
+(`2232b34`), and `0.6.6` (`9d6a808`), and `@atproto/space@0.1.1`
+(`2232b34`). Everything below lands past the pin `fd0f815` and is for the
+maintainer to triage, not adopted here.
+
+Checked at `@atproto/pds@0.6.6` against the pin: the space lexicons
+(`lexicons/com/atproto/{space,memberspace,managedspace,personalspace}/`)
+are unchanged; `packages/space/src` is byte-identical, so no golden vector
+moved (`@atproto/space@0.1.1` only bumps dependencies and the test
+runner config); the KEM-key paths under
+`packages/pds/src/api/com/atproto/{identity,server}/` are unchanged. The
+only change to the Spaces handlers is item 1.
+
+1. **Strict input limits on record writes (atproto pull request 4856,
+   `f1a620d`, in `0.6.5`).** `com.atproto.space.createRecord`, `putRecord`,
+   and `applyWrites` (and their `com.atproto.repo` twins) now parse the
+   request body in strict mode, through `recordWriteInputOptions` in
+   `packages/pds/src/api/record-input.ts`. The limits come from
+   `@atproto/lex-data`: a record may nest at most 256 levels
+   (`MAX_CBOR_NESTED_LEVELS`; the body limit is offset by the record's
+   depth in the body, 1 for `record`, 3 for `writes[i].value`); an array or
+   map holds at most 131,072 entries; a map key is at most 8,192 UTF-8
+   bytes; an integer outside the JavaScript safe range (±2^53−1) is
+   refused; malformed UTF-8 and a leading byte order mark are refused.
+   At the pin none of these limits existed beyond the 1 MB body cap.
+   Custos parses bodies with `serde_json`, whose default recursion limit
+   is 128 levels for the whole body, so it already refuses a record the
+   reference still accepts (nesting between roughly 127 and 256 levels).
+   Custos does not cap container length or key length beyond the body
+   cap, and accepts integers up to the full `i64`/`u64` range
+   (`repo_engine::data_model`), which the reference now refuses. The
+   error code a refused body gets is not yet compared.
+2. **Consent screen redesign for space scopes (atproto pull request 6101,
+   `08fef4a`, in the OAuth provider's consent UI, released with `0.6.6`).**
+   Each permission row carries one sensitivity level (default, caution,
+   danger). Access to every space (`space:*?authority=*`) is danger, and
+   any danger row requires a single "I trust this app with sensitive
+   access to my account" checkbox before Authorize is enabled. Access to
+   the user's own spaces is caution and needs no acknowledgment. Space
+   access badges are neutral. This is non-normative UI with no wire
+   effect. Custos's `/oauth/authorize` page flags the same grant as broad
+   (`scope_display`, the `warn-banner`) but asks for no acknowledgment.
+3. **No Spaces effect.** The rest of `0.6.4`…`0.6.6` is AppView, Ozone,
+   OAuth provider (Terms of Service hook), mailer, DNS resolution, and
+   test-runner changes.
 
 ## 1. What the proposal specifies
 
