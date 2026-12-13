@@ -23,6 +23,7 @@ docs {
     "availableUserDomains": ["example.com"],
     "inviteCodeRequired": true,
     "phoneVerificationRequired": false,
+    "blobUploadLimit": 52428800,
     "custos": {
       "version": "0.8.1",
       "capabilities": ["sovereignSessions", "walletConsent", "didWebHosting"]
@@ -33,5 +34,6 @@ docs {
   advertises only what it can actually do (for example, `createCeremony` and `escrow`
   appear only when a master key is configured). Clients feature-gate on the presence of
   a name; a server that sends no `custos` object has none of these capabilities.
-  `links` and `contact` are present only when configured.
+  `blobUploadLimit` is the configured `blobs.max_blob_size` (default 50 MiB), the same
+  limit `uploadBlob` enforces. `links` and `contact` are present only when configured.
 }
