@@ -95,6 +95,14 @@ for app in identity-wallet admin-companion; do
   fi
 done
 
+require '- path: ../../PrivacyInfo.xcprivacy' "the app's privacy manifest (App Store Connect rejects undeclared required-reason APIs, ITMS-91053)"
+for app in identity-wallet admin-companion; do
+  if [ ! -f "${REPO_ROOT}/apps/${app}/src-tauri/PrivacyInfo.xcprivacy" ]; then
+    echo "ios-template-check: FAIL — apps/${app}/src-tauri/PrivacyInfo.xcprivacy missing (the template bundles ../../PrivacyInfo.xcprivacy for every app)" >&2
+    fail=1
+  fi
+done
+
 # --- Entitlements: tauri's default path in the template, content via Patch H ---
 # The template MUST keep tauri-cli's default entitlements path: tauri's build-time
 # codesign reads that exact path regardless of the template, so a repoint leaves it
