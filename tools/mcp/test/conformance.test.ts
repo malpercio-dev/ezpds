@@ -22,7 +22,10 @@ import {
 } from './harness.ts';
 
 const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const serverBin = path.join(packageDir, 'bin', 'custos-mcp');
+// CUSTOS_MCP_TEST_SERVER_BIN runs the suite against another build of the server, such as the
+// bin of an installed npm tarball, so the published artifact is tested rather than the checkout.
+const serverBin =
+  process.env.CUSTOS_MCP_TEST_SERVER_BIN ?? path.join(packageDir, 'bin', 'custos-mcp');
 
 let tmp: string;
 let plc: Awaited<ReturnType<typeof startMockPlc>>;
@@ -146,6 +149,14 @@ test('onboarding ceremony, tool surface, and credential hygiene', async (t) => {
     'get_record',
     'list_records',
     'search_timeline',
+    'list_notifications',
+    'get_post_thread',
+    'get_profile',
+    'get_author_feed',
+    'reply_to',
+    'like',
+    'repost',
+    'follow',
     'account_status',
     'upload_blob',
     'update_bluesky_profile',
@@ -301,6 +312,65 @@ test('create_post writes an embed through verbatim, and refuses two embeds at on
   });
   assert.equal(both.isError, true);
   assert.match((both.content as { text: string }[])[0]!.text, /not both/);
+});
+
+test('reply_to finds the thread root; like, repost, and follow pin their subject', async (t) => {
+  const client = await connectClient();
+  t.after(() => client.close());
+
+  const ownRecord = async (collection: string, uri: string) =>
+    toolJson(
+      await client.callTool({
+        name: 'get_record',
+        arguments: { collection, rkey: uri.split('/').pop() },
+      }),
+    ).value;
+
+  const top = toolJson(
+    await client.callTool({ name: 'create_post', arguments: { text: 'the thread starts here' } }),
+  );
+  const topRef = { uri: top.uri, cid: top.cid };
+
+  // A reply to a top-level post: that post is both root and parent.
+  const first = toolJson(
+    await client.callTool({ name: 'reply_to', arguments: { uri: top.uri, text: 'first reply' } }),
+  );
+  assert.deepEqual((await ownRecord('app.bsky.feed.post', first.uri)).reply, {
+    root: topRef,
+    parent: topRef,
+  });
+
+  // A reply to a reply: the root stays the thread's first post. Getting this wrong
+  // detaches the reply from the thread in every client.
+  const second = toolJson(
+    await client.callTool({ name: 'reply_to', arguments: { uri: first.uri, text: 'second reply' } }),
+  );
+  const secondRecord = await ownRecord('app.bsky.feed.post', second.uri);
+  assert.deepEqual(secondRecord.reply, {
+    root: topRef,
+    parent: { uri: first.uri, cid: first.cid },
+  });
+  assert.equal(secondRecord.text, 'second reply');
+
+  // like and repost pin the subject's current CID, looked up from the URI alone.
+  for (const [name, collection] of [
+    ['like', 'app.bsky.feed.like'],
+    ['repost', 'app.bsky.feed.repost'],
+  ] as const) {
+    const created = toolJson(await client.callTool({ name, arguments: { uri: top.uri } }));
+    assert.deepEqual((await ownRecord(collection, created.uri)).subject, topRef, name);
+  }
+
+  // follow takes a DID as given (handles resolve first; a DID needs no lookup).
+  const followed = toolJson(
+    await client.callTool({ name: 'follow', arguments: { actor: account.did } }),
+  );
+  assert.equal((await ownRecord('app.bsky.graph.follow', followed.uri)).subject, account.did);
+
+  // A malformed URI fails before any write, naming the shape it expected.
+  const bad = await client.callTool({ name: 'like', arguments: { uri: 'https://bsky.app/post/1' } });
+  assert.equal(bad.isError, true);
+  assert.match((bad.content as { text: string }[])[0]!.text, /at:\/\/repo\/collection\/rkey/);
 });
 
 test('update_bluesky_profile merges into app.bsky.actor.profile instead of clobbering it', async (t) => {

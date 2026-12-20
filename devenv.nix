@@ -6,6 +6,8 @@
     # cargo-deny: dependency license + supply-chain gate (`just deny`, policy in deny.toml).
     # Complements cargo-audit (advisories) — CI runs both, so the dev shell provides both.
     pkgs.cargo-deny
+    # cargo-nextest: the test runner behind `just test` / `just ci-pds` (.config/nextest.toml).
+    pkgs.cargo-nextest
     # jq: used by just recipes (verify-release-tag, the ios-ipa/admin-ipa build-number
     # stamp). CI runners preinstall it; the dev shell must provide it too.
     pkgs.jq

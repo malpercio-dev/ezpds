@@ -12,8 +12,11 @@ check:
 build:
     cargo build --workspace
 
+# nextest runs each test in its own process (profiles in .config/nextest.toml); it does not run
+# doctests, so `cargo test --doc` runs beside it.
 test:
-    cargo test --workspace
+    cargo nextest run --workspace
+    cargo test --doc --workspace
 
 fmt:
     cargo fmt --all
@@ -267,6 +270,25 @@ mcp-test:
     cargo build -p pds
     cd tools/mcp && pnpm test
 
+# Build the publishable @ezpds/custos-mcp (one bundled file, tools/mcp/scripts/build.mjs) into
+# tools/mcp/dist/package and pack it to tools/mcp/dist/. Publish with
+# `npm publish tools/mcp/dist/package` (see tools/mcp/README.md → "Publishing").
+mcp-package:
+    cd tools/mcp && pnpm build
+    cd tools/mcp/dist/package && npm pack --pack-destination ..
+
+# The stdio conformance suite against the packed package installed from its tarball, so the
+# artifact npm users get is what is tested rather than the checkout.
+mcp-package-test: mcp-package
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -p pds
+    root="{{justfile_directory()}}"
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    (cd "$tmp" && npm init -y >/dev/null && npm install --no-audit --no-fund "$root"/tools/mcp/dist/*.tgz >/dev/null)
+    cd tools/mcp && CUSTOS_MCP_TEST_SERVER_BIN="$tmp/node_modules/.bin/custos-mcp" pnpm test
+
 # Install dependencies for the credential-forwarding MCP sidecar (tools/mcp-sidecar)
 # — one-time setup. The sidecar single-sources the tool surface from tools/mcp, so
 # run `just mcp-setup` too (it provides tools.ts's transitive deps at runtime).
@@ -308,6 +330,36 @@ oauth-conformance-test:
 # forgotten in the other was a silent gap.
 checks: fmt-check lock-check bruno-check docs-check lexgen-check changelog-check changelog-test font-check cap-check px-check capability-docs-check ticket-ref-check raw-did-check adr-ref-check plan-status-check workspace-dep-check runbook-parity-check gc-guard-check ios-paths-check swift-rs-check ios-template-check bundle-identity-check
 
+# The CI gate scoped to what changed since BASE: every repo-wide check (`just checks`, ~40s),
+# then clippy and the tests for only the packages scripts/changed-packages.sh reports (the touched
+# members plus everything that depends on them), plus wasm-check when obsign-core is among them.
+# A fast pre-push answer for an agent or a human; `just ci-pds` (and CI) still run everything.
+check-changed base="origin/main": checks
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mapfile -t pkgs < <(scripts/changed-packages.sh {{base}})
+    if [ "${#pkgs[@]}" -eq 0 ]; then
+      echo "✓ no Rust package changed since {{base}}; repo-wide checks passed"
+      exit 0
+    fi
+    echo "Changed packages and their dependents: ${pkgs[*]}"
+    args=()
+    for p in "${pkgs[@]}"; do args+=(-p "$p"); done
+    cargo clippy "${args[@]}" --all-targets -- -D warnings
+    if printf '%s\n' "${pkgs[@]}" | grep -qx obsign-core; then just wasm-check; fi
+    cargo nextest run "${args[@]}"
+    cargo test --doc "${args[@]}"
+
+# Only the tests of the packages changed since BASE and their dependents (no lint, no checks).
+test-changed base="origin/main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mapfile -t pkgs < <(scripts/changed-packages.sh {{base}})
+    if [ "${#pkgs[@]}" -eq 0 ]; then echo "✓ no Rust package changed since {{base}}"; exit 0; fi
+    args=()
+    for p in "${pkgs[@]}"; do args+=(-p "$p"); done
+    cargo nextest run "${args[@]}"
+
 # Prove obsign-core is platform-free (ADR-0039): a target with no OS and no Apple SDK compiles it
 # or fails on the first `cfg(target_os)` branch, Apple crate, or OS-only tokio feature. With
 # `test-support`, so the in-memory `KeyStore` and the fakes a shell-less core runs over are in.
@@ -323,7 +375,8 @@ ci: checks clippy wasm-check test audit deny
 ci-pds: checks
     cargo clippy --workspace --exclude identity-wallet --exclude admin-companion --all-targets -- -D warnings
     just wasm-check
-    cargo test --workspace --exclude identity-wallet --exclude admin-companion
+    cargo nextest run --workspace --exclude identity-wallet --exclude admin-companion --profile ci
+    cargo test --doc --workspace --exclude identity-wallet --exclude admin-companion
     just audit
     just deny
 

@@ -1,0 +1,37 @@
+{
+  "name": "custos",
+  "displayName": "Custos",
+  "version": "0.1.0",
+  "description": "Use an account on a Custos atproto host (Bluesky and the wider network) from Claude: the custos MCP server plus a skill for posting, replying, and reading safely.",
+  "author": { "name": "ezpds", "url": "https://github.com/malpercio-dev/ezpds" },
+  "homepage": "https://github.com/malpercio-dev/ezpds/tree/main/tools/agent-kit",
+  "repository": "https://github.com/malpercio-dev/ezpds",
+  "license": "AGPL-3.0-only",
+  "keywords": ["atproto", "bluesky", "mcp", "pds", "custos"],
+  "userConfig": {
+    "pds_url": {
+      "type": "string",
+      "title": "Account host URL",
+      "description": "The Custos host your account is on, such as https://pds.example.com",
+      "required": true
+    },
+    "email": {
+      "type": "string",
+      "title": "Account email",
+      "description": "Your account's email on that host. The first run uses it to ask you to confirm this agent",
+      "required": true
+    },
+    "image_dir": {
+      "type": "directory",
+      "title": "Image folder",
+      "description": "The one folder the agent may read images from to attach them. Leave empty to allow only images passed inline",
+      "default": ""
+    },
+    "allow_destructive": {
+      "type": "boolean",
+      "title": "Allow edits and deletions",
+      "description": "Offer the tools that overwrite or delete records. Off by default",
+      "default": false
+    }
+  }
+}

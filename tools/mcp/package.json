@@ -5,6 +5,20 @@
   "type": "module",
   "packageManager": "pnpm@9.15.9",
   "description": "Custos MCP: first-party MCP stdio server that self-onboards to a Custos PDS via the auth.md agent flow and exposes the PDS as MCP tools.",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/malpercio-dev/ezpds.git",
+    "directory": "tools/mcp"
+  },
+  "keywords": [
+    "mcp",
+    "atproto",
+    "bluesky",
+    "pds",
+    "custos",
+    "agent"
+  ],
   "engines": {
     "node": ">=22.21"
   },
@@ -12,17 +26,20 @@
     "custos-mcp": "./bin/custos-mcp"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning src/server.ts",
+    "start": "node --disable-warning=ExperimentalWarning src/launch.ts",
     "check": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
     "test": "node test/run.ts"
   },
   "dependencies": {
+    "@atproto/crypto": "^0.5.1",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "ezpds-interop": "file:../interop",
     "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "esbuild": "0.28.2",
     "typescript": "^5.8.0"
   }
 }
