@@ -46,7 +46,64 @@ pub type ResolutionCache<T> = Arc<Mutex<HashMap<String, CacheEntry<T>>>>;
 /// In-memory cache of resolved permission sets, keyed on the full `include:` token (NSID + any
 /// `aud` param — a different `aud` can change the expansion via `inheritAud` entries).
 /// `Arc<Mutex<HashMap<...>>>`, held in `CoreState`.
-pub type PermissionSetCache = ResolutionCache<Vec<String>>;
+pub type PermissionSetCache = ResolutionCache<ResolvedPermissionSet>;
+
+/// Longest permission-set `title` shown, in UTF-8 bytes; longer reads as absent (the set then
+/// reads as its NSID). The same rule, and the same bound, as a space type's title.
+const MAX_SET_TITLE_BYTES: usize = 64;
+
+/// Longest permission-set `detail` shown, in UTF-8 bytes; longer reads as absent rather than cut
+/// off, for the reason `MAX_SET_TITLE_BYTES` gives.
+const MAX_SET_DETAIL_BYTES: usize = 300;
+
+/// A resolved permission set: the granular tokens it expands to, plus the words its publisher
+/// wrote for the consent screen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ResolvedPermissionSet {
+    /// The set's `title`, with its localized `title:lang` values.
+    pub title: Option<String>,
+    pub title_lang: HashMap<String, String>,
+    /// The set's `detail`, with its localized `detail:lang` values.
+    pub detail: Option<String>,
+    pub detail_lang: HashMap<String, String>,
+    /// The canonical granular tokens the set expands to.
+    pub tokens: Vec<String>,
+}
+
+/// One `include:` token of a request as the consent screen shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IncludedSetDisplay {
+    /// The `include:` token exactly as it appears in the request.
+    pub token: String,
+    /// The set's NSID, which is what the screen falls back to when the set has no usable title.
+    pub nsid: String,
+    /// The publisher's title and detail in the best available language.
+    pub title: Option<String>,
+    pub detail: Option<String>,
+    /// The canonical tokens this set grants.
+    pub tokens: Vec<String>,
+}
+
+/// The best available language's value: an exact tag match, then a primary-subtag match
+/// (`es-419` accepts `es`), then the base value. Empty or over-long candidates are skipped.
+pub fn localized<'a>(
+    base: Option<&'a String>,
+    by_lang: &'a HashMap<String, String>,
+    langs: &[String],
+    max_bytes: usize,
+) -> Option<&'a str> {
+    let usable = |v: &&String| !v.trim().is_empty() && v.len() <= max_bytes;
+    for tag in langs {
+        if let Some(v) = by_lang.get(tag).filter(usable) {
+            return Some(v);
+        }
+        let primary = tag.split('-').next().unwrap_or(tag);
+        if let Some(v) = by_lang.get(primary).filter(usable) {
+            return Some(v);
+        }
+    }
+    base.filter(usable).map(String::as_str)
+}
 
 /// Create an empty `PermissionSetCache`.
 pub fn new_permission_set_cache() -> PermissionSetCache {
@@ -107,12 +164,12 @@ pub(crate) async fn resolve_permission_set_cached(
     cache: &PermissionSetCache,
     nsid: &str,
     include_aud: Option<&str>,
-) -> Result<Vec<String>, String> {
+) -> Result<ResolvedPermissionSet, String> {
     resolve_cached(
         cache,
         cache_key(nsid, include_aud),
         || format!("\"{nsid}\" could not be resolved (cached failure)"),
-        resolve_permission_set(state, nsid, include_aud),
+        resolve_permission_set_record(state, nsid, include_aud),
     )
     .await
 }
@@ -154,13 +211,63 @@ pub async fn expand_include_scopes(
             let include_aud = syntax.get_single("aud").flatten().map(str::to_string);
             let resolved =
                 resolve_permission_set_cached(state, cache, &nsid, include_aud.as_deref()).await?;
-            expanded_tokens.extend(resolved);
+            expanded_tokens.extend(resolved.tokens);
         } else {
             expanded_tokens.push(token.to_string());
         }
     }
 
     normalize_scope_request(&expanded_tokens.join(" "))
+}
+
+/// Describe every `include:` token in `scope` for the consent screen: the set's title and
+/// detail in the best of `langs`, and the canonical tokens it grants.
+///
+/// Call it after `expand_include_scopes` has succeeded on the same scope: every set is then
+/// already cached, so this does no network I/O, and the same cap on `include:` references holds.
+/// A set that fails to resolve here is left out rather than failing the page, because the
+/// authoritative expansion has already succeeded and only its words would be missing.
+pub async fn describe_include_scopes(
+    state: &CoreState,
+    cache: &PermissionSetCache,
+    scope: &str,
+    langs: &[String],
+) -> Vec<IncludedSetDisplay> {
+    let mut out = Vec::new();
+    for token in scope
+        .split_whitespace()
+        .filter(|t| t.starts_with("include:"))
+        .take(MAX_INCLUDE_TOKENS_PER_REQUEST)
+    {
+        let syntax = ScopeSyntax::parse(token);
+        let nsid = syntax.positional.clone().unwrap_or_default();
+        let include_aud = syntax.get_single("aud").flatten().map(str::to_string);
+        let Ok(set) =
+            resolve_permission_set_cached(state, cache, &nsid, include_aud.as_deref()).await
+        else {
+            continue;
+        };
+        out.push(IncludedSetDisplay {
+            token: token.to_string(),
+            title: localized(
+                set.title.as_ref(),
+                &set.title_lang,
+                langs,
+                MAX_SET_TITLE_BYTES,
+            )
+            .map(str::to_string),
+            detail: localized(
+                set.detail.as_ref(),
+                &set.detail_lang,
+                langs,
+                MAX_SET_DETAIL_BYTES,
+            )
+            .map(str::to_string),
+            nsid,
+            tokens: set.tokens,
+        });
+    }
+    out
 }
 
 /// A Lexicon authority's validated, SSRF-checked PDS service endpoint, ready to fetch from.
@@ -248,6 +355,14 @@ struct PermissionSetDef {
     type_: String,
     #[serde(default)]
     permissions: Vec<PermissionEntry>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default, rename = "title:lang")]
+    title_lang: HashMap<String, String>,
+    #[serde(default)]
+    detail: Option<String>,
+    #[serde(default, rename = "detail:lang")]
+    detail_lang: HashMap<String, String>,
 }
 
 /// One entry in a permission-set's `permissions` array, tagged on `resource`.
@@ -468,14 +583,26 @@ pub async fn fetch_lexicon_schema(
 /// the remaining grants, and failing the whole set here broke real clients' logins.
 /// Skipping only ever narrows the grant, and the display and authoritative expansions
 /// share this path, so what the user sees stays what is granted.
-pub(crate) async fn resolve_permission_set(
+#[cfg(test)]
+async fn resolve_permission_set(
     state: &CoreState,
     nsid: &str,
     include_aud: Option<&str>,
 ) -> Result<Vec<String>, String> {
+    resolve_permission_set_record(state, nsid, include_aud)
+        .await
+        .map(|set| set.tokens)
+}
+
+/// `resolve_permission_set`, keeping the set's title and detail alongside its tokens.
+async fn resolve_permission_set_record(
+    state: &CoreState,
+    nsid: &str,
+    include_aud: Option<&str>,
+) -> Result<ResolvedPermissionSet, String> {
     let authority = resolve_authority_endpoint(state, nsid).await?;
     let record = fetch_lexicon_schema(&state.hardened_http_client, &authority, nsid).await?;
-    let doc: std::collections::HashMap<String, PermissionSetDef> = record
+    let mut doc: std::collections::HashMap<String, PermissionSetDef> = record
         .get("defs")
         .cloned()
         .ok_or_else(|| format!("\"{nsid}\" has no \"defs\""))
@@ -485,7 +612,7 @@ pub(crate) async fn resolve_permission_set(
         })?;
 
     let main = doc
-        .get("main")
+        .remove("main")
         .ok_or_else(|| format!("\"{nsid}\" has no \"main\" definition"))?;
     if main.type_ != "permission-set" {
         return Err(format!("\"{nsid}\" is not a permission-set Lexicon"));
@@ -496,7 +623,7 @@ pub(crate) async fn resolve_permission_set(
         ));
     }
 
-    Ok(main
+    let tokens = main
         .permissions
         .iter()
         .filter_map(|entry| {
@@ -545,7 +672,14 @@ pub(crate) async fn resolve_permission_set(
             }
             normalized
         })
-        .collect())
+        .collect();
+    Ok(ResolvedPermissionSet {
+        title: main.title,
+        title_lang: main.title_lang,
+        detail: main.detail,
+        detail_lang: main.detail_lang,
+        tokens,
+    })
 }
 
 /// The mocked Lexicon authority, shared with `custos_spaces::consent`'s tests — both
@@ -1040,7 +1174,10 @@ mod tests {
             map.insert(
                 cache_key(nsid, None),
                 CacheEntry::Resolved {
-                    value: vec!["stale:token".to_string()],
+                    value: ResolvedPermissionSet {
+                        tokens: vec!["stale:token".to_string()],
+                        ..Default::default()
+                    },
                     expires_at: past,
                 },
             );
@@ -1049,7 +1186,7 @@ mod tests {
         let resolved = resolve_permission_set_cached(&state, &cache, nsid, None)
             .await
             .expect("should re-resolve past expiry");
-        assert_eq!(resolved, vec!["identity:handle".to_string()]);
+        assert_eq!(resolved.tokens, vec!["identity:handle".to_string()]);
     }
 
     #[tokio::test]

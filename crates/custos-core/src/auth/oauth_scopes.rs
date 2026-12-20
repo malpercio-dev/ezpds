@@ -233,17 +233,18 @@ pub(super) fn normalize_token(token: &str) -> Option<String> {
 /// query `params` — the structural layer shared by every resource type, mirroring
 /// the reference `ScopeStringSyntax`.
 ///
-/// `pub(super)`: also used by `auth::permission_sets` to pull the `nsid`/`aud` back out of an
-/// already-normalized `include:` token without re-deriving this parsing.
-pub(super) struct ScopeSyntax {
-    pub(super) prefix: String,
-    pub(super) positional: Option<String>,
+/// `pub(crate)`: also used by `auth::permission_sets` to pull the `nsid`/`aud` back out of an
+/// already-normalized `include:` token, and by `consent_summary` to describe a token, without
+/// re-deriving this parsing.
+pub(crate) struct ScopeSyntax {
+    pub(crate) prefix: String,
+    pub(crate) positional: Option<String>,
     /// Percent-decoded `(key, value)` pairs, in the order they appeared.
     params: Vec<(String, String)>,
 }
 
 impl ScopeSyntax {
-    pub(super) fn parse(token: &str) -> ScopeSyntax {
+    pub(crate) fn parse(token: &str) -> ScopeSyntax {
         let colon = token.find(':');
         let question = token.find('?');
 
@@ -292,7 +293,7 @@ impl ScopeSyntax {
     }
 
     /// Values for a repeatable key, in order.
-    fn get_multi(&self, key: &str) -> Vec<&str> {
+    pub(crate) fn get_multi(&self, key: &str) -> Vec<&str> {
         self.params
             .iter()
             .filter(|(k, _)| k == key)
@@ -302,7 +303,7 @@ impl ScopeSyntax {
 
     /// The single value for `key`. `None` if absent; `Some(None)` if present
     /// more than once (which is invalid for a single-valued param).
-    pub(super) fn get_single(&self, key: &str) -> Option<Option<&str>> {
+    pub(crate) fn get_single(&self, key: &str) -> Option<Option<&str>> {
         let vals = self.get_multi(key);
         match vals.len() {
             0 => None,

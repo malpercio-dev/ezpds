@@ -65,17 +65,12 @@ impl SpaceTypeDecl {
     /// first, then a primary-subtag match (`es-419` accepts an `es` entry), then the base `title`.
     /// A candidate that is empty or longer than `MAX_TITLE_BYTES` is skipped for the next one.
     fn localized_title(&self, langs: &[String]) -> Option<&str> {
-        let usable = |title: &&String| !title.is_empty() && title.len() <= MAX_TITLE_BYTES;
-        for tag in langs {
-            if let Some(title) = self.title_lang.get(tag).filter(usable) {
-                return Some(title);
-            }
-            let primary = tag.split('-').next().unwrap_or(tag);
-            if let Some(title) = self.title_lang.get(primary).filter(usable) {
-                return Some(title);
-            }
-        }
-        self.title.as_ref().filter(usable).map(String::as_str)
+        crate::auth::permission_sets::localized(
+            self.title.as_ref(),
+            &self.title_lang,
+            langs,
+            MAX_TITLE_BYTES,
+        )
     }
 }
 
