@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#16100c" media="(prefers-color-scheme: dark)" />
-  <title>{{host}} — a Custos personal data server</title>
-  <meta name="description" content="This is a Custos personal data server on the AT Protocol. Accounts here are created and defended with the Obsign identity wallet; their owners, not this server, hold the keys that control them." />
+  <title>{{host}} — a Custos account host</title>
+  <meta name="description" content="This is a Custos account host: a home on the network for people who use Bluesky and other apps like it. Accounts here are created and defended with the Obsign identity wallet, and their owners, not this host, hold the keys that control them." />
   <link
     rel="icon"
     href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23262b36'/%3E%3Cpath d='M6.89 8.63 11.02 12 6.89 15.38' fill='none' stroke='%23d4a844' stroke-width='2.53' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='13.69' y='15.05' width='4.69' height='1.59' rx='0.8' fill='%23d3d7db'/%3E%3C/svg%3E"
@@ -135,18 +135,19 @@
       <span class="mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="24" fill="#262b36"/><path d="M6.89 8.63 11.02 12 6.89 15.38" fill="none" stroke="#d4a844" stroke-width="2.53" stroke-linecap="round" stroke-linejoin="round"/><rect x="13.69" y="15.05" width="4.69" height="1.59" rx="0.8" fill="#d3d7db"/></svg>
       </span>
-      <h1>This is a Custos personal data server.</h1>
+      <h1>This is a Custos account host.</h1>
       <p class="sub">
-        It hosts personal data repositories on the AT&nbsp;Protocol. Accounts here are
-        created and defended with the <a href="https://obsign.org"><strong>Obsign</strong></a>
-        identity wallet — and their owners, not this server, hold the keys that control them.
+        It&rsquo;s a home on the network for people who use Bluesky and other apps like it.
+        Accounts here are created and defended with the
+        <a href="https://obsign.org"><strong>Obsign</strong></a> identity wallet, and their
+        owners, not this host, hold the keys that control them.
       </p>
     </div>
 
     <section class="card facts" aria-label="Instance details">
       <h2>This instance</h2>
       <dl>
-        <dt>server</dt>
+        <dt>host</dt>
         <dd>{{host}}</dd>
         <dt>did</dt>
         <dd>{{did}}</dd>
@@ -168,15 +169,15 @@
     </section>
 
     <section class="card">
-      <h2>Joining this server</h2>
+      <h2>Joining this host</h2>
       <p>
-        Accounts are created from the Obsign app with a claim code minted by this
-        server&rsquo;s operator. If you were invited, ask the operator for your code and
+        Accounts are created from the Obsign app with a claim code minted by whoever
+        runs this host. If you were invited, ask them for your code and
         enter it in Obsign.
       </p>
       <p>
-        Your identity stays yours: your device holds the deciding key, and this
-        server&rsquo;s key can never outrank it.
+        Your identity stays yours: your device holds the deciding key, and this host
+        can never take it from you.
       </p>
     </section>
 
@@ -203,7 +204,7 @@
     </section>
 
     <footer class="foot">
-      <span>Powered by Custos — the sovereign PDS behind <a href="https://obsign.org">Obsign</a></span>
+      <span>Powered by Custos — the account host behind <a href="https://obsign.org">Obsign</a></span>
       <span><a href="https://obsign.org">obsign.org</a> · <a href="https://github.com/malpercio-dev/ezpds">Open source (ezpds)</a> · <a href="https://atproto.com">AT&nbsp;Protocol</a></span>
     </footer>
   </main>

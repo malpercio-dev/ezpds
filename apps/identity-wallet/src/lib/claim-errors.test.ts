@@ -9,7 +9,7 @@ import {
 describe('formatRateLimitMessage', () => {
   it('phrases a sub-minute Retry-After in seconds', () => {
     expect(formatRateLimitMessage('30')).toBe(
-      'Your PDS is rate limiting requests. Try again in about 30 seconds.',
+      'Your account host is busy right now. Try again in about 30 seconds.',
     );
   });
 
@@ -19,7 +19,7 @@ describe('formatRateLimitMessage', () => {
 
   it('rounds a minute-or-more Retry-After up to whole minutes', () => {
     expect(formatRateLimitMessage('120')).toBe(
-      'Your PDS is rate limiting requests. Try again in about 2 minutes.',
+      'Your account host is busy right now. Try again in about 2 minutes.',
     );
     // 90s → ceil to 2 minutes
     expect(formatRateLimitMessage('90')).toContain('about 2 minutes.');
@@ -29,14 +29,14 @@ describe('formatRateLimitMessage', () => {
 
   it('falls back to a generic wait when Retry-After is absent', () => {
     expect(formatRateLimitMessage(null)).toBe(
-      'Your PDS is rate limiting requests. Please wait a moment and try again.',
+      'Your account host is busy right now. Please wait a moment and try again.',
     );
     expect(formatRateLimitMessage('')).toContain('Please wait a moment');
   });
 
   it('does not over-parse a non-numeric (HTTP-date) Retry-After', () => {
     expect(formatRateLimitMessage('Wed, 21 Oct 2026 07:28:00 GMT')).toBe(
-      'Your PDS is rate limiting requests. Please try again later.',
+      'Your account host is busy right now. Please try again later.',
     );
   });
 
@@ -50,20 +50,20 @@ describe('formatRateLimitMessage', () => {
 describe('formatServerErrorMessage', () => {
   it('shows the server message verbatim behind a short lead', () => {
     expect(formatServerErrorMessage('Handle is required')).toBe(
-      'Your PDS reported: Handle is required',
+      'Your account host says: Handle is required',
     );
   });
 
   it('falls back when the server sent no message', () => {
-    expect(formatServerErrorMessage('   ')).toBe('Your PDS rejected the request.');
-    expect(formatServerErrorMessage('')).toBe('Your PDS rejected the request.');
+    expect(formatServerErrorMessage('   ')).toBe('Your account host turned this down.');
+    expect(formatServerErrorMessage('')).toBe('Your account host turned this down.');
   });
 
   it('truncates a non-message body (a proxy HTML page) instead of rendering kilobytes', () => {
     const page = `<html><body>${'x'.repeat(8000)}</body></html>`;
     const rendered = formatServerErrorMessage(page);
     expect(rendered.length).toBeLessThan(300);
-    expect(rendered.startsWith('Your PDS reported: <html>')).toBe(true);
+    expect(rendered.startsWith('Your account host says: <html>')).toBe(true);
     expect(rendered.endsWith('…')).toBe(true);
   });
 });
@@ -71,16 +71,16 @@ describe('formatServerErrorMessage', () => {
 describe('formatHandleRejection', () => {
   it('shows the server message verbatim behind a short lead', () => {
     expect(formatHandleRejection('handle already taken')).toBe(
-      'Your server says: handle already taken',
+      'Your account host says: handle already taken',
     );
   });
 
   it('falls back when the server sent no message', () => {
     expect(formatHandleRejection('   ')).toBe(
-      'Your server would not accept that handle. Try another.',
+      'Your account host would not accept that handle. Try another.',
     );
     expect(formatHandleRejection('')).toBe(
-      'Your server would not accept that handle. Try another.',
+      'Your account host would not accept that handle. Try another.',
     );
   });
 
@@ -88,7 +88,7 @@ describe('formatHandleRejection', () => {
     const page = `<html><body>${'x'.repeat(8000)}</body></html>`;
     const rendered = formatHandleRejection(page);
     expect(rendered.length).toBeLessThan(300);
-    expect(rendered.startsWith('Your server says: <html>')).toBe(true);
+    expect(rendered.startsWith('Your account host says: <html>')).toBe(true);
     expect(rendered.endsWith('…')).toBe(true);
   });
 });
@@ -96,7 +96,7 @@ describe('formatHandleRejection', () => {
 describe('formatServerRefusal', () => {
   it('names the server only when a real HTTP verdict exists', () => {
     expect(formatServerRefusal(500)).toBe(
-      'Your server refused this request (HTTP 500). Please try again.',
+      'Your account host refused this request (HTTP 500). Please try again.',
     );
   });
 });

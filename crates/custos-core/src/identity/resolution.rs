@@ -476,6 +476,12 @@ pub(crate) async fn resolve_web_did_document(
     state: &CoreState,
     did: &str,
 ) -> Result<Value, ApiError> {
+    // Test builds only: a did:web domain is a real third party, so a test that reaches this fetch
+    // answers from `test_support::serve_did_web_document` instead of the network.
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(doc) = crate::test_support::served_did_web_document(did) {
+        return validate_did_doc_id(doc, did, ErrorCode::PlcDirectoryError);
+    }
     let url = did_web_document_url(did)?;
     // The did:web authority is caller-controlled (the requested `did`), so this fetch is
     // SSRF-guarded exactly like resolve_web_did_document_bytes: validate the endpoint's URL shape

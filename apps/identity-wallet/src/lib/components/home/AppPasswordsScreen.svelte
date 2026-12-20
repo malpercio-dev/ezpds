@@ -89,7 +89,7 @@
       case 'SERVER_ERROR':
         return formatServerRefusal(err.status);
       case 'NETWORK_ERROR':
-        return 'Couldn’t reach the server. Check your connection.';
+        return 'Couldn’t reach your account host. Check your connection.';
       default:
         return 'Something went wrong. Please try again.';
     }

@@ -42,7 +42,7 @@
             error = "This identity wasn't found on the network's public record.";
             break;
           case 'PDS_UNREACHABLE':
-            error = "Couldn't reach this identity's server. It may be temporarily offline.";
+            error = "Couldn't reach this identity's host. It may be temporarily offline.";
             break;
           case 'NETWORK_ERROR':
             error = 'Network error. Check your connection and try again.';
@@ -69,7 +69,7 @@
   let displayDid = $derived(truncateDid(resolved?.did ?? ''));
 </script>
 
-<OnboardingShell title="Import identity" subtitle="Enter a handle or DID to import an existing identity.">
+<OnboardingShell title="Import identity" subtitle="Enter your handle, like yourname.bsky.social.">
   <TextField
     bind:value
     type="text"
@@ -78,7 +78,7 @@
     autocapitalize="none"
     autocorrect="off"
     spellcheck={false}
-    aria-label="Handle or DID"
+    aria-label="Handle"
     error={error ?? undefined}
     oninput={handleInputChange}
   />
@@ -90,9 +90,9 @@
     <div class="preview u-card">
       <div class="row u-stack-3xs"><span class="k u-label-muted">Handle</span><span class="v">@{resolved.handle}</span></div>
       <div class="row u-stack-3xs"><span class="k u-label-muted">DID</span><span class="v mono">{displayDid}</span></div>
-      <div class="row u-stack-3xs"><span class="k u-label-muted">PDS</span><span class="v">{resolved.pdsUrl}</span></div>
+      <div class="row u-stack-3xs"><span class="k u-label-muted">Host</span><span class="v">{resolved.pdsUrl}</span></div>
       <div class="row u-stack-3xs">
-        <span class="k u-label-muted">Rotation key</span>
+        <span class="k u-label-muted">Recovery key</span>
         <span class="v" class:ok={resolved.deviceKeyIsRoot}>
           {resolved.deviceKeyIsRoot ? 'Your device is the root key' : 'Device key is not the root key'}
         </span>

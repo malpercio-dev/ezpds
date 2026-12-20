@@ -103,7 +103,7 @@
       case 'MANIFEST_CORRUPT':
         return 'The backup’s index file is unreadable. The backed-up media is untouched — contact support before changing anything.';
       case 'NETWORK_ERROR':
-        return 'Couldn’t reach the server. Check your connection.';
+        return 'Couldn’t reach your account host. Check your connection.';
       default:
         return 'Something went wrong. Please try again.';
     }
@@ -128,9 +128,9 @@
       case 'MANIFEST_CORRUPT':
         return 'The backup’s index file is unreadable. The backed-up snapshot is untouched — contact support before changing anything.';
       case 'CAR_INVALID':
-        return 'The server sent a snapshot that failed our integrity check, so it wasn’t saved. Your last good backup is untouched. Try again in a moment.';
+        return 'Your account host sent a snapshot that failed our integrity check, so it wasn’t saved. Your last good backup is untouched. Try again in a moment.';
       case 'NETWORK_ERROR':
-        return 'Couldn’t reach the server. Check your connection.';
+        return 'Couldn’t reach your account host. Check your connection.';
       default:
         return 'Something went wrong. Please try again.';
     }
@@ -315,7 +315,7 @@
 
   <p class="lede u-body-copy">
     Keep your own copy of this account’s photos and videos in iCloud Drive. If your
-    server ever loses them, you can put them back — byte for byte, with every post
+    host ever loses them, you can put them back — byte for byte, with every post
     still pointing at the right media.
   </p>
 
@@ -404,7 +404,7 @@
         <div class="report" role="status">
           <p class="report-title">
             Restored {restoreReport.uploaded} of {restoreReport.manifestCount}
-            {restoreReport.manifestCount === 1 ? 'item' : 'items'} to your server.
+            {restoreReport.manifestCount === 1 ? 'item' : 'items'} to your account host.
           </p>
           {#if restoreReport.downloadedFromIcloud > 0}
             <p class="report-sub">
@@ -440,14 +440,14 @@
           }}
           disabled={backingUp || restoring || status.backedUpCount === 0}
         >
-          Restore to server…
+          Restore to your host…
         </Button>
       {:else}
         <div class="confirm">
           <p class="confirm-text">
             This uploads your {status.backedUpCount} backed-up
-            {status.backedUpCount === 1 ? 'item' : 'items'} to the server this identity
-            lives on now. Media the server already has is simply kept — nothing is
+            {status.backedUpCount === 1 ? 'item' : 'items'} to the host this identity
+            lives on now. Media your host already has is simply kept — nothing is
             overwritten or deleted.
           </p>
           {#if restoreError}<p class="error" role="alert">{restoreError}</p>{/if}
@@ -483,8 +483,8 @@
     <h2 class="section-title">Back up your posts</h2>
     <p class="lede u-body-copy">
       Keep your own copy of your timeline — every post, like, follow, and profile edit — in
-      iCloud Drive. It’s the one part of your account held only on your server, so this is the
-      copy that survives your server itself losing it.
+      iCloud Drive. It’s the one part of your account held only on your account host, so this is the
+      copy that survives your host itself losing it.
     </p>
 
     {#if repoStatus}

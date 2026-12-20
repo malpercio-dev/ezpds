@@ -53,7 +53,7 @@
       case 'GUARD_REJECTED':
         return 'The upgrade was blocked by a safety check and was not signed.';
       case 'ESCROW_FAILED':
-        return 'Couldn’t save your recovery share to the server. Please try again.';
+        return 'Couldn’t save your recovery share to your account host. Please try again.';
       case 'SHARE_STORAGE_FAILED':
         return 'Your identity was upgraded, but saving the local backup failed. Please try again.';
       case 'PLC_SUBMISSION_FAILED':
@@ -61,9 +61,9 @@
       case 'PLC_DIRECTORY_ERROR':
         return 'The identity directory had a problem. Please try again shortly.';
       case 'SERVER_ERROR':
-        return 'The server couldn’t complete this step. Please try again.';
+        return 'Your account host couldn’t complete this step. Please try again.';
       case 'NETWORK_ERROR':
-        return 'Couldn’t reach the server. Check your connection.';
+        return 'Couldn’t reach your account host. Check your connection.';
       case 'DEVICE_KEY_UNUSABLE':
         return DEVICE_KEY_UNUSABLE_MESSAGE;
       default:

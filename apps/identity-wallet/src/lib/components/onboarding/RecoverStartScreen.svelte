@@ -79,7 +79,7 @@
     autocapitalize="none"
     autocorrect="off"
     spellcheck={false}
-    aria-label="Handle or DID"
+    aria-label="Handle"
     error={error ?? undefined}
     oninput={handleInputChange}
   />

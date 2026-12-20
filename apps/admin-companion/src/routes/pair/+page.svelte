@@ -79,7 +79,7 @@
         relayUrl = payload.relayUrl;
         pairingCode = payload.pairingCode;
       } else {
-        scanHint = 'That QR did not carry a relay URL and pairing code. Enter them below.';
+        scanHint = 'That QR did not carry a server URL and pairing code. Enter them below.';
       }
     } catch {
       // A cancelled/superseded scan isn't a real failure — leave the current UI alone.
@@ -123,7 +123,7 @@
     try {
       new URL(url);
     } catch {
-      pairError = "That relay URL isn't a valid address — include https://.";
+      pairError = "That server URL isn't a valid address — include https://.";
       return;
     }
 
@@ -163,9 +163,9 @@
       }}
     >
       <TextField
-        label="Relay URL"
+        label="Server URL"
         bind:value={relayUrl}
-        placeholder="https://relay.example"
+        placeholder="https://pds.example"
         type="url"
         mono
         inputmode="url"

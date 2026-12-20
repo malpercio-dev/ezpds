@@ -357,8 +357,8 @@
   <section class="panel" aria-labelledby="diagnostics-label">
     <span id="diagnostics-label" class="label">Diagnostics</span>
     <p class="note">
-      Share this session’s relay errors for troubleshooting. The export includes operation
-      names, relay hosts, statuses, and short error codes — never credentials, keys, signed
+      Share this session’s server errors for troubleshooting. The export includes operation
+      names, server hosts, statuses, and short error codes — never credentials, keys, signed
       requests, or claim codes.
     </p>
     <Button variant="secondary" loading={exportBusy} onclick={shareDiagnostics}>

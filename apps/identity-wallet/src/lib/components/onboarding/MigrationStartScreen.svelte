@@ -48,7 +48,7 @@
     if (isCodedError(raw)) {
       switch (raw.code) {
         case 'DESTINATION_UNREACHABLE':
-          return "Couldn't reach the destination server. Check the address and try again.";
+          return "Couldn't reach the new host. Check the address and try again.";
         case 'NETWORK_ERROR':
           return 'Network error. Check your connection and try again.';
         case 'MIGRATION_NOT_READY':
@@ -57,7 +57,7 @@
           return `Couldn't prepare the migration (${raw.code}). Please try again.`;
       }
     }
-    return "Couldn't reach the server. Check your connection.";
+    return "Couldn't reach your account host. Check your connection.";
   }
 
   function describeDetectError(raw: unknown): string {
@@ -75,7 +75,7 @@
           return `Couldn't check this destination (${raw.code}). Please try again.`;
       }
     }
-    return "Couldn't reach the server. Check your connection.";
+    return "Couldn't reach your account host. Check your connection.";
   }
 
   async function submit() {
@@ -121,7 +121,7 @@
         }
         case 'interop':
           terminalMessage =
-            "This identity needs the PDS-signed path, which isn't supported yet.";
+            "Obsign can't move this identity yet.";
           break;
         case 'cannot_determine':
           retryMessage =
@@ -135,8 +135,8 @@
 </script>
 
 <OnboardingShell
-  title="Move to another server"
-  subtitle="Move this identity to a new server. Your identifier stays the same — only where it lives changes."
+  title="Move to a new host"
+  subtitle="Move this identity to a new host. Your identifier stays the same — only where it lives changes."
   onback={terminalMessage ? undefined : onback}
 >
   {#if terminalMessage}
@@ -153,7 +153,7 @@
       autocapitalize="none"
       autocorrect="off"
       spellcheck={false}
-      aria-label="Destination server address"
+      aria-label="New host’s address"
       disabled={checking}
       error={error ?? undefined}
       onblur={() => (probedPdsUrl = destPdsUrl)}

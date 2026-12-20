@@ -8,7 +8,7 @@
  */
 
 export type ScopeDescription = {
-  /** Plain-language sentence, e.g. "Create and edit records in your repository". */
+  /** Plain-language sentence, e.g. "Create and edit any of your posts and data". */
   summary: string;
   /** The raw scope token, always shown alongside the summary. */
   token: string;
@@ -45,7 +45,7 @@ function describeRepo(rest: string): string {
     ? joinWords(actions.map((a) => ACTION_VERBS[a] ?? a))
     : 'create, edit, and delete';
   const what =
-    target === '*' ? 'any record in your repository' : (COLLECTION_NAMES[target] ?? `${target} records`);
+    target === '*' ? 'any of your posts and data' : (COLLECTION_NAMES[target] ?? `${target} records`);
   return `${capitalize(verbs)} ${what}`;
 }
 
@@ -133,7 +133,7 @@ export type ScopeHolder = 'self' | 'child';
 /** Describe one scope token in plain language. */
 export function describeScope(token: string, holder: ScopeHolder = 'self'): ScopeDescription {
   if (token === 'atproto') {
-    return { summary: 'Act as an ATProto client for your account', token, elevated: false };
+    return { summary: 'Use your account the way any app can', token, elevated: false };
   }
   if (token === 'com.atproto.access' || token === 'transition:generic') {
     return { summary: 'Full access to your account', token, elevated: true };
@@ -158,7 +158,7 @@ export function describeScope(token: string, holder: ScopeHolder = 'self'): Scop
     return { summary: 'Change your handle or identity', token, elevated: true };
   }
   if (token.startsWith('include:')) {
-    return { summary: 'A named permission set defined by the server', token, elevated: false };
+    return { summary: 'A permission bundle your host defines', token, elevated: false };
   }
   // Unknown grammar: show the token itself as the summary — never hide what we can't explain.
   return { summary: token, token, elevated: false };

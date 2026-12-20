@@ -322,7 +322,7 @@
     <div class="group-head u-stack-2xs">
       <h2 class="group-title" id="notifications-title">Notifications</h2>
       <p class="group-sub">
-        Notifications from your server arrive sealed and are opened on this iPhone. When one
+        Notifications from your account host arrive sealed and are opened on this iPhone. When one
         can’t be opened, your phone still shows it — marked as unverified — and records why
         here.
       </p>
@@ -342,7 +342,7 @@
         <span class="notice-text">
           <span class="notice-headline">Not set up on this iPhone yet</span>
           <span class="notice-detail">
-            Sealed notifications start once an identity registers this device with its server.
+            Sealed notifications start once an identity registers this device with its host.
           </span>
         </span>
       </p>
@@ -423,7 +423,7 @@
       <h2 class="group-title" id="diagnostics-title">Diagnostics</h2>
       <p class="group-sub">
         Share a log of this session’s network errors when troubleshooting. It lists operation
-        names, server addresses, and error codes only — never your keys, tokens, or account
+        names, host addresses, and error codes only — never your keys, tokens, or account
         details.
       </p>
     </div>

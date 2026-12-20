@@ -9,7 +9,7 @@
     result,
     title,
     subtitle,
-    pdsLabel = 'PDS',
+    pdsLabel = 'Host',
     destPdsLabel,
     ondone,
   }: {

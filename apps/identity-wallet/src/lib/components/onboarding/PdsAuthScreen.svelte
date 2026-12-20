@@ -42,15 +42,15 @@
   {onback}
   authenticate={authenticateSourcePds}
   errorLogLabel="Source PDS sign-in failed:"
-  openingStatus="Opening a session with your server…"
-  title="Sign in to your server"
+  openingStatus="Opening a session with your account host…"
+  title="Sign in to your account host"
   subtitle="Adding this device as a recovery key is an identity change, and only a full sign-in can authorize one."
   appPasswordClause="authorize identity changes"
   mapExtraError={mapClaimError}
 >
   {#snippet why()}
     <p>
-      Your server only permits identity changes with your <strong>account password</strong> —
+      Your account host only permits identity changes with your <strong>account password</strong> —
       there is no way to delegate this one action, which is why migration tools ask for it too.
     </p>
     <p class="reassure">

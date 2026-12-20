@@ -82,7 +82,7 @@ describe('summarizeNotificationFailures', () => {
   it('describes junk pushes as detectable spam, not as a risk', () => {
     const health = summarizeNotificationFailures([failure('MALFORMED_PAYLOAD', 0, null)], NOW);
     expect(health.level).toBe('attention');
-    expect(health.detail).toContain('not notifications your server sent');
+    expect(health.detail).toContain('not notifications your account host sent');
     expect(health.advice).toContain('Nothing is at risk');
   });
 

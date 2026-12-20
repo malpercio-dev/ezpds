@@ -35,7 +35,7 @@
         case 'INVALID_DOCUMENT':
           return "This domain's did.json isn't a usable identity document.";
         case 'PDS_UNREACHABLE':
-          return "Couldn't reach the server named in this domain's did.json.";
+          return "Couldn't reach the host named in this domain's did.json.";
         case 'KEYCHAIN_ERROR':
           return "Couldn't save the identity on this device. Try again.";
         default:

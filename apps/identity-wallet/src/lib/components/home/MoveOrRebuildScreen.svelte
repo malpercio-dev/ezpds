@@ -27,12 +27,12 @@
 
   <p class="lede">
     This identity is yours to take with you. Both routes keep the same identifier and the
-    same followers — what changes is which server holds your data.
+    same followers — what changes is which host holds your data.
   </p>
 
   {#if onmigrate}
     <NavRow
-      title="Move to another server"
+      title="Move to a new host"
       subtitle="Copy your posts and media to a new host, then repoint your identity to it"
       onclick={onmigrate}
     >
@@ -45,7 +45,7 @@
   {#if onrebuild}
     <NavRow
       title="Rebuild from backup"
-      subtitle="For when your current server is gone: recreate the account elsewhere from your own iCloud copy"
+      subtitle="For when your current host is gone: recreate the account elsewhere from your own iCloud copy"
       onclick={onrebuild}
     >
       {#snippet icon()}

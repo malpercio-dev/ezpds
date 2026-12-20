@@ -1,5 +1,5 @@
 ---
-title: Running a relay
+title: Running a server
 description: Stand up the PDS, check its health, and understand what you are responsible for.
 ---
 
@@ -31,7 +31,7 @@ figures, never a bare colored dot. A degraded server tells you _what_ degraded.
   <figcaption>The console's server-status readout — version, uptime, account counts, storage, firehose, and background-sweep last-runs. Facts only.</figcaption>
 </figure>
 
-On a degraded relay, the same readout flags each troubled background sweep with
+On a degraded server, the same readout flags each troubled background sweep with
 a trailing `!` glyph and a named fault. A sweep whose last completed pass keeps
 aging reads `stale`: passes have stopped completing, so the sweep is dead. One
 that completed but skipped work reads `failed <n>`: it ran, yet recorded `n`
@@ -40,8 +40,8 @@ stay uncollected until the fault is fixed). Naming both keeps them legible apart
 on a row that has both, without relying on color.
 
 <figure>
-  <img src="/screenshots/admin/status-degraded.png" alt="Custos operator console server-status screen for a degraded relay, with stale background sweeps flagged by a trailing glyph" width="280" />
-  <figcaption>A degraded relay: stale sweeps carry a trailing <code>!</code> glyph, never color alone.</figcaption>
+  <img src="/screenshots/admin/status-degraded.png" alt="Custos operator console server-status screen for a degraded server, with stale background sweeps flagged by a trailing glyph" width="280" />
+  <figcaption>A degraded server: stale sweeps carry a trailing <code>!</code> glyph, never color alone.</figcaption>
 </figure>
 
 ## Is the upstream relay seeing you?

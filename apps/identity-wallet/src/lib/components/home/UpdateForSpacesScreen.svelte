@@ -53,8 +53,8 @@
         return 'A safety check stopped the update before anything was signed. Nothing changed.';
       case 'KEM_KEY_FAILED':
         return phase.kind === 'working' && phase.plan.kind === 'didWebDocument'
-          ? 'Your server can’t see the new key in your did.json yet. Upload the exact file, give your host a minute, then try again.'
-          : 'Your server didn’t accept the update. Nothing changed. Please try again.';
+          ? 'Your account host can’t see the new key in your did.json yet. Upload the exact file, give your host a minute, then try again.'
+          : 'Your account host didn’t accept the update. Nothing changed. Please try again.';
       case 'INVALID_DID_DOCUMENT':
         return 'Couldn’t read the did.json your domain serves right now. Check that it’s reachable, then try again.';
       case 'NO_PENDING_KEM_KEY':
@@ -68,7 +68,7 @@
       case 'PLC_DIRECTORY_ERROR':
         return 'The identity directory had a problem. Please try again shortly.';
       case 'NETWORK_ERROR':
-        return 'Couldn’t reach your server. Check your connection.';
+        return 'Couldn’t reach your account host. Check your connection.';
       case 'DEVICE_KEY_UNUSABLE':
         return DEVICE_KEY_UNUSABLE_MESSAGE;
       default:
@@ -111,8 +111,8 @@
     </SealEmblem>
     <h1 class="s-title">Identity updated for Spaces</h1>
     <p class="s-body">
-      Your identity now lists your server’s Spaces key, so apps can check that records in your
-      spaces came from your server. Other servers may take a few minutes to notice.
+      Your identity now lists your host’s Spaces key, so apps can check that records in your
+      spaces came from your host. Other hosts may take a few minutes to notice.
     </p>
     <Button onclick={ondone}>Done</Button>
   </div>
@@ -127,9 +127,9 @@
 
     {#if phase.kind === 'intro'}
       <p class="intro u-body-soft">
-        In a space, apps check that each record really came from your server. To do that they
-        need your server’s Spaces key, listed in your identity. This update adds it. Your device
-        key, handle, and server stay as they are, and you’ll see the exact change before you
+        In a space, apps check that each record really came from your host. To do that they
+        need your host’s Spaces key, listed in your identity. This update adds it. Your device
+        key, handle, and host stay as they are, and you’ll see the exact change before you
         approve it.
       </p>
       <div class="explainer u-stack-2xs">
@@ -147,13 +147,13 @@
     {:else if phase.kind === 'preparing'}
       <div class="center">
         <Spinner size={28} label="Preparing the update" />
-        <p class="hint">Asking your server for its Spaces key…</p>
+        <p class="hint">Asking your account host for its Spaces key…</p>
       </div>
     {:else}
       {@const plan = phase.plan}
       <div class="block u-stack-sm">
         <p class="u-block-label">This update will</p>
-        <DiffRow variant="restore" title="List your server’s Spaces key" value={plan.diff.kemKey} />
+        <DiffRow variant="restore" title="List your host’s Spaces key" value={plan.diff.kemKey} />
         {#if plan.diff.replacedKemKey}
           <DiffRow variant="remove" title="Retire the previous Spaces key" value={plan.diff.replacedKemKey} />
         {/if}

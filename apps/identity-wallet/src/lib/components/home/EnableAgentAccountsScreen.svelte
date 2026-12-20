@@ -50,7 +50,7 @@
         case 'UNSUPPORTED_IDENTITY':
           return 'Only did:plc identities have recovery shares, so this identity cannot be set up this way.';
         case 'NETWORK_ERROR':
-          return 'Couldn’t reach the server. Check your connection and try again.';
+          return 'Couldn’t reach your account host. Check your connection and try again.';
         default:
           return `Something went wrong (${(raw as ShareRecoveryError).code}). Please try again.`;
       }

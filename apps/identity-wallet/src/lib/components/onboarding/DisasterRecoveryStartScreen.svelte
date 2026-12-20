@@ -67,7 +67,7 @@
     if (isCodedError(raw)) {
       switch (raw.code) {
         case 'DESTINATION_UNREACHABLE':
-          return "Couldn't reach the destination server. Check the address and try again.";
+          return "Couldn't reach the new host. Check the address and try again.";
         case 'RATE_LIMITED':
           return 'The public record is busy right now. Wait a moment and try again.';
         case 'PLC_DIRECTORY_ERROR':
@@ -80,7 +80,7 @@
           return `Couldn't prepare the recovery (${raw.code}). Please try again.`;
       }
     }
-    return "Couldn't reach the server. Check your connection.";
+    return "Couldn't reach your account host. Check your connection.";
   }
 
   async function submit() {
@@ -139,7 +139,7 @@
 
 <OnboardingShell
   title="Rebuild from backup"
-  subtitle="Your old server doesn't need to cooperate — or even exist. This rebuilds your account on a new server from your backed-up posts and media, using the keys this wallet holds."
+  subtitle="Your old host doesn't need to cooperate — or even exist. This rebuilds your account on a new host from your backed-up posts and media, using the keys this wallet holds."
   onback={terminalMessage ? undefined : onback}
 >
   {#if terminalMessage}
@@ -169,7 +169,7 @@
       autocapitalize="none"
       autocorrect="off"
       spellcheck={false}
-      aria-label="Destination server address"
+      aria-label="New host address"
       disabled={checking}
       error={error ?? undefined}
       onblur={() => (probedPdsUrl = destPdsUrl)}
@@ -209,9 +209,9 @@
       disabled={checking}
     />
     <p class="hint">
-      If your old PDS served your handle's domain, the old handle won't resolve any more — enter a
-      handle the new PDS serves (for example, yourname.new-pds.example.com). Leave blank to keep
-      your current handle.
+      If your handle ended in your old host's name, it stops working. Enter a handle from your new
+      host instead (for example, yourname.newhost.example). Leave blank to keep your current
+      handle.
     </p>
 
     {#if retryMessage}
