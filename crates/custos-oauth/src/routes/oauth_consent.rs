@@ -125,6 +125,25 @@ pub struct ConsentRequestPreview {
     /// mitigation on the wallet-notified channel). The number itself is never in this response:
     /// it is the proof the approver can see the login surface.
     match_required: bool,
+    /// The capability cards the sign-in page shows, so the wallet reviews the same summary.
+    cards: Vec<custos_core::consent_summary::ConsentCard>,
+}
+
+/// The cards snapshotted when the page rendered; a row written before the snapshot existed is
+/// summarized from its expanded scope alone (no permission-set titles, raw space NSIDs).
+fn preview_cards(
+    snapshot: Option<&str>,
+    scope: &str,
+) -> Vec<custos_core::consent_summary::ConsentCard> {
+    snapshot
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_else(|| {
+            custos_core::consent_summary::build_consent_summary(
+                scope,
+                &[],
+                &custos_core::scope_display::space_displays_without_resolution(scope),
+            )
+        })
 }
 
 /// `GET /oauth/authorize/consent-request` — the wallet's preview of a pending request, resolved by
@@ -148,7 +167,9 @@ pub async fn get_consent_request(
     let Some(p) = pending else {
         return Err(not_approvable());
     };
+    let cards = preview_cards(p.consent_cards.as_deref(), &p.requested_scope);
     Ok(Json(ConsentRequestPreview {
+        cards,
         request_id: p.request_id,
         client_id: p.client_id,
         client_name: p.client_name,
@@ -634,6 +655,7 @@ mod tests {
             dpop_jkt: None,
             resource: None,
             client_scope: None,
+            consent_cards: None,
             ttl_secs: 300,
         };
         crate::db::pending_oauth_authorizations::insert_pending_authorization(&state.db, &new)
@@ -750,6 +772,10 @@ mod tests {
         .await;
         assert_eq!(preview["clientName"], "Test App");
         assert_eq!(preview["requestId"], request_id);
+        assert!(
+            !preview["cards"].as_array().unwrap().is_empty(),
+            "the wallet previews the same cards the page shows"
+        );
 
         // Approve with a signed envelope granting the full requested scope.
         let resp = post_json(
@@ -813,6 +839,32 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(codes, 1);
+    }
+
+    #[test]
+    fn preview_cards_prefer_the_snapshot_and_fall_back_to_the_scope() {
+        let set = custos_core::auth::permission_sets::IncludedSetDisplay {
+            token: "include:app.example.basic".into(),
+            nsid: "app.example.basic".into(),
+            title: Some("Basic access".into()),
+            detail: None,
+            tokens: vec!["repo:app.example.post".into()],
+        };
+        let scope = "atproto repo:app.example.post";
+        let snapshot = serde_json::to_string(&custos_core::consent_summary::build_consent_summary(
+            scope,
+            &[set],
+            &Default::default(),
+        ))
+        .unwrap();
+
+        let from_snapshot = preview_cards(Some(&snapshot), scope);
+        assert_eq!(from_snapshot[0].title, "Basic access");
+
+        let fallback = preview_cards(None, scope);
+        assert!(!fallback.is_empty());
+        assert_ne!(fallback[0].title, "Basic access");
+        assert_eq!(preview_cards(Some("not json"), scope).len(), fallback.len());
     }
 
     // A signed approval cannot be replayed onto its request once it has resolved: the guarded
@@ -1122,6 +1174,7 @@ mod tests {
             dpop_jkt: None,
             resource: None,
             client_scope: None,
+            consent_cards: None,
             ttl_secs: -10,
         };
         crate::db::pending_oauth_authorizations::insert_pending_authorization(&state.db, &new)
@@ -1347,6 +1400,7 @@ mod tests {
             dpop_jkt: None,
             resource: None,
             client_scope: None,
+            consent_cards: None,
             ttl_secs: 300,
         };
         crate::db::pending_oauth_authorizations::insert_pending_authorization(&state.db, &new)

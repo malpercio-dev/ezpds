@@ -19,7 +19,7 @@ export type ConsentPreview = {
   origin: string | null;
   /** The requesting IP (for display). */
   ip: string | null;
-  /** The scope tokens the client requested — the wallet may uncheck individual ones. */
+  /** The scope tokens the client requested, which bound what the wallet may grant. */
   requestedScope: string[];
   /** If set, the request is pre-bound to this DID; approving as a different DID is refused. */
   loginHint: string | null;
@@ -30,6 +30,32 @@ export type ConsentPreview = {
    * off the login surface, which is the whole proof.
    */
   matchRequired: boolean;
+  /**
+   * The capability cards the sign-in page shows, built by the server so both screens read the
+   * same. Empty from a server that predates them; the screen then lists `requestedScope`.
+   */
+  cards: ConsentCard[];
+};
+
+/**
+ * One capability card. Mirrors `ConsentCardView` in obsign-core. `icon` and `level` are open
+ * strings so a newer server's additions render with a neutral fallback instead of failing.
+ */
+export type ConsentCard = {
+  icon: string;
+  title: string;
+  /** One plain sentence; may be empty when the title says it all. */
+  description: string;
+  /** `danger`, `caution`, or `default`. */
+  level: string;
+  /** Shown under a caution or danger card, in words. */
+  warning: string | null;
+  /** Plain lines for the expanded view. */
+  details: string[];
+  /** What the card's toggle grants; unchecking the card drops all of them. */
+  grantValues: string[];
+  /** The exact tokens, for the expanded view. */
+  tokens: string[];
 };
 
 /** The recorded decision for a consent request. */

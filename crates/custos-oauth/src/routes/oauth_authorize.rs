@@ -667,12 +667,21 @@ pub async fn get_authorization(
     // passwordless account approves out-of-band from its wallet. This is best-effort — a creation
     // failure (rate limit, DB error) simply degrades to the legacy password-only page rather than
     // breaking consent for passworded accounts.
+    // The wallet shows the same cards, but its preview cannot re-resolve permission sets (the
+    // row keeps the expanded scope), so the built cards are snapshotted with the request.
+    let cards_json = serde_json::to_string(&custos_core::consent_summary::build_consent_summary(
+        &display_scope,
+        &sets,
+        &spaces,
+    ))
+    .ok();
     let wallet_codes = create_pending_request(
         &state,
         &headers,
         &params,
         client_name.as_str(),
         &display_scope,
+        cards_json.as_deref(),
     )
     .await;
     // Which ways to approve the page offers: the hinted account's, or a choice when the client
@@ -739,6 +748,7 @@ async fn create_pending_request(
     params: &AuthorizeQuery,
     client_name: &str,
     display_scope: &str,
+    consent_cards: Option<&str>,
 ) -> Option<PendingWalletRequest> {
     let client_ip = custos_core::rate_limit::client_ip_from_headers(headers);
     if state
@@ -794,6 +804,7 @@ async fn create_pending_request(
         dpop_jkt: params.dpop_jkt.as_deref(),
         resource: params.resource.as_deref(),
         client_scope: params.client_scope.as_deref(),
+        consent_cards,
         ttl_secs: PENDING_REQUEST_TTL_SECS,
     };
     if insert_pending_authorization(&state.db, &new).await.is_err() {

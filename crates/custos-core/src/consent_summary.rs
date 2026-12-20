@@ -13,12 +13,15 @@
 //!
 //! Everything here is pure: the caller resolves permission sets and space declarations first.
 
+use serde::{Deserialize, Serialize};
+
 use crate::auth::oauth_scopes::ScopeSyntax;
 use crate::auth::permission_sets::IncludedSetDisplay;
 use crate::scope_display::{AuthorityDisplay, SpaceDisplay, SpaceDisplayMap};
 
 /// How much a card needs the user's attention. `Danger` must be acknowledged before approving.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Level {
     Danger,
     Caution,
@@ -26,7 +29,8 @@ pub enum Level {
 }
 
 /// Which icon a card carries. The renderer maps these to its own glyphs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum CardIcon {
     PermissionSet,
     Bluesky,
@@ -42,8 +46,10 @@ pub enum CardIcon {
     Other,
 }
 
-/// One capability the request asks for.
-#[derive(Clone, Debug, PartialEq)]
+/// One capability the request asks for. Serialized camelCase: the wallet's consent preview
+/// carries these cards, so the sign-in page and Obsign describe a request the same way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ConsentCard {
     pub icon: CardIcon,
     pub title: String,
