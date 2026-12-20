@@ -239,6 +239,9 @@ fn capitalize(s: &str) -> String {
     }
 }
 
+/// The Bluesky nouns a summary names first, most recognizable first.
+const BLUESKY_NOUN_ORDER: [&str; 6] = ["posts", "likes", "reposts", "follows", "profile", "lists"];
+
 /// What a Bluesky collection is, in the words the app uses.
 fn bluesky_noun(collection: &str) -> String {
     let name = collection.rsplit('.').next().unwrap_or(collection);
@@ -487,6 +490,13 @@ fn bucket(tokens: &[&str], spaces: &SpaceDisplayMap) -> Vec<ConsentCard> {
                     nouns.push(n);
                 }
             }
+            // Lead with what people recognize; the rest stays in its canonical order.
+            nouns.sort_by_key(|n| {
+                BLUESKY_NOUN_ORDER
+                    .iter()
+                    .position(|p| p == n)
+                    .unwrap_or(BLUESKY_NOUN_ORDER.len())
+            });
             parts.push(format!(
                 "{} your {}",
                 capitalize(&verbs(&bluesky.actions)),
@@ -872,7 +882,7 @@ mod tests {
         assert_eq!(cards[0].title, "Bluesky");
         assert_eq!(
             cards[0].description,
-            "Create, edit, and delete your likes, posts, and follows. Load your feeds and settings from Bluesky"
+            "Create, edit, and delete your posts, likes, and follows. Load your feeds and settings from Bluesky"
         );
         assert_eq!(cards[0].grant_values.len(), 3);
     }
