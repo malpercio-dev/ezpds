@@ -55,7 +55,7 @@
 
     <NavRow
       title="DID document"
-      subtitle="The public record of your identity's keys and server"
+      subtitle="The public record of your identity's keys and host"
       onclick={ondiddocument}
     >
       {#snippet icon()}

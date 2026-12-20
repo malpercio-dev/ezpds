@@ -32,11 +32,11 @@
     if (isCodedError(raw)) {
       switch ((raw as ShareRecoveryError).code) {
         case 'RELEASE_UNAUTHORIZED':
-          return 'The server declined this code. It may be wrong, expired, or already used — request a new one.';
+          return 'Your account host declined this code. It may be wrong, expired, or already used — request a new one.';
         case 'RATE_LIMITED':
           return 'Too many attempts. Wait a moment and try again.';
         case 'SHARE_SET_MISMATCH':
-          return 'The escrowed share is from a different backup generation than the one on this device. Contact your server operator.';
+          return 'The escrowed share is from a different backup generation than the one on this device. Contact whoever runs your host.';
         case 'NETWORK_ERROR':
           return 'Network error. Check your connection and try again.';
         default:
@@ -107,8 +107,8 @@
 
 {#if phase === 'intro'}
   <OnboardingShell
-    title="Request the escrow share"
-    subtitle="Your server will email a one-time code to your account address. The code unlocks the release — not the share itself."
+    title="Ask your host for its share"
+    subtitle="Your account host will email a one-time code to your account address. The code unlocks the release — not the share itself."
     {onback}
   >
     {#if error}
@@ -130,7 +130,7 @@
       autocapitalize="none"
       autocorrect="off"
       spellcheck={false}
-      aria-label="Escrow release code"
+      aria-label="Release code"
       mono
       error={error ?? undefined}
     />
@@ -141,7 +141,7 @@
 {:else if phase === 'pending'}
   <OnboardingShell
     title="Release opened"
-    subtitle="Your server holds the share for a waiting period before handing it over. This delay is a protection: it gives you time to stop a release you didn't ask for."
+    subtitle="Your account host holds the share for a waiting period before handing it over. This delay is a protection: it gives you time to stop a release you didn't ask for."
   >
     <div class="pending-box">
       <p class="pending-label u-block-label">Share available after</p>
@@ -149,9 +149,9 @@
         {availableAt ? formatTimestamp(availableAt) : 'the configured waiting period'}
       </p>
       <p class="pending-note u-fine">
-        The server has notified your account email. Anyone still signed in to your account can
+        Your account host has notified your account email. Anyone still signed in to your account can
         cancel this release — if that happens, you'll see it here. You can close the app and come
-        back; the wait continues on the server.
+        back; the wait continues on your host.
       </p>
     </div>
     {#if error}
@@ -163,7 +163,7 @@
 {:else}
   <OnboardingShell
     title="Release no longer available"
-    subtitle="The server declined to hand over the share. The release was cancelled from a signed-in device, or it expired."
+    subtitle="Your account host declined to hand over the share. The release was cancelled from a signed-in device, or it expired."
   >
     <p class="cancel-note u-fine">
       If you cancelled it yourself, nothing more to do. If you didn't, someone with access to your

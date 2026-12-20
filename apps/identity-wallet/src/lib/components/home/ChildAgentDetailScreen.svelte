@@ -78,15 +78,15 @@
     const err = raw as AgentsError;
     switch (err.code) {
       case 'ACCESS_DENIED':
-        return 'The server refused this. A revoked agent account cannot be renewed.';
+        return 'Your account host refused this. A revoked agent account cannot be renewed.';
       case 'AGENT_NOT_FOUND':
-        return 'This agent account is no longer on your server.';
+        return 'This agent account is no longer on your account host.';
       case 'SESSION_LOCKED':
         return 'This identity is locked. Unlock it and try again.';
       case 'RATE_LIMITED':
         return 'Too many attempts. Please wait a moment and try again.';
       case 'NETWORK_ERROR':
-        return 'Couldn’t reach the server. Check your connection.';
+        return 'Couldn’t reach your account host. Check your connection.';
       default:
         return fallback;
     }
@@ -260,7 +260,7 @@
   {#if current.deleteAfter}
     <p class="purge-note">
       Its data is already offline. After that date the account, repository, and files are
-      permanently removed from your server. The DID itself lives in the public directory and is
+      permanently removed from your account host. The DID itself lives in the public directory and is
       not deleted by this.
     </p>
   {/if}
@@ -358,7 +358,7 @@
       {:else if pending === 'delete'}
         <p class="danger-confirm">
           Deleting takes the account offline immediately and permanently removes it — handle,
-          repository, posts, and files — after a grace period your server sets. Its DID stays in
+          repository, posts, and files — after a grace period your account host sets. Its DID stays in
           the public directory. This cannot be undone.
         </p>
         {#if actionError}<p class="danger-error" role="alert">{actionError}</p>{/if}

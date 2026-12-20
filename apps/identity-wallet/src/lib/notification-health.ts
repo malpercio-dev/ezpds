@@ -52,7 +52,7 @@ const QUIET: NotificationHealth = {
   count: 0,
   latest: null,
   headline: 'No notification problems',
-  detail: 'Every recent notification from your server arrived and could be verified.',
+  detail: 'Every recent notification from your account host arrived and could be verified.',
   advice: null,
 };
 
@@ -69,25 +69,25 @@ const REASONS: Record<string, { level: NotificationHealthLevel; detail: string; 
   UNKNOWN_KID: {
     level: 'attention',
     detail:
-      'Your server signed these with a key this device has not seen. That usually means its notification keys changed after the last time this device checked in.',
-    advice: 'Open one of your identities. Obsign refreshes the keys on every contact with your server.',
+      'Your account host signed these with a key this device has not seen. That usually means its notification keys changed after the last time this device checked in.',
+    advice: 'Open one of your identities. Obsign refreshes the keys on every contact with your account host.',
   },
   OPEN_FAILED: {
     level: 'attention',
     detail:
-      'These arrived signed by a key this device knows, but did not unlock with it — so they were not really from your server, or the copy of its key here is out of date.',
-    advice: 'Open one of your identities to refresh the keys. If it keeps happening, your relay may be sending notifications your server did not.',
+      'These arrived signed by a key this device knows, but did not unlock with it — so they were not really from your account host, or the copy of its key here is out of date.',
+    advice: 'Open one of your identities to refresh the keys. If it keeps happening, your relay may be sending notifications your account host did not.',
   },
   MALFORMED_PAYLOAD: {
     level: 'attention',
     detail:
-      'These were not notifications your server sent. Whatever delivers your notifications can always send something — it just cannot make it look genuine, which is why they showed as unverified.',
-    advice: 'Nothing is at risk. If it keeps happening, consider pointing your server at a different notification relay.',
+      'These were not notifications your account host sent. Whatever delivers your notifications can always send something — it just cannot make it look genuine, which is why they showed as unverified.',
+    advice: 'Nothing is at risk. If it keeps happening, consider pointing your account host at a different notification relay.',
   },
   MALFORMED_PLAINTEXT: {
     level: 'attention',
     detail:
-      'These genuinely came from your server, but this version of Obsign could not read what was inside them.',
+      'These genuinely came from your account host, but this version of Obsign could not read what was inside them.',
     advice: 'Updating Obsign should fix this.',
   },
   KEYS_UNAVAILABLE: {
@@ -99,7 +99,7 @@ const REASONS: Record<string, { level: NotificationHealthLevel; detail: string; 
   TIMED_OUT: {
     level: 'info',
     detail:
-      'iOS gave this device too little time to check these before it had to show something. That is usually a slow moment for the phone or its connection, not a problem with your keys or your server.',
+      'iOS gave this device too little time to check these before it had to show something. That is usually a slow moment for the phone or its connection, not a problem with your keys or your account host.',
     advice: null,
   },
 };

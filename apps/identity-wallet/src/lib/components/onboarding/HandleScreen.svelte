@@ -32,10 +32,10 @@
   // writes its own sentence; `message` never reaches the user (ADR-0031). Exhaustive over the wire
   // codes, so adding one to the Rust enum without copy for it fails the type check.
   const DOMAIN_ERROR_COPY: Record<AvailableDomainsError['code'], string> = {
-    NETWORK_ERROR: 'Couldn’t reach the server. Check your connection and try again.',
-    SERVER_ERROR: 'The server ran into a problem answering. Try again in a moment.',
+    NETWORK_ERROR: 'Couldn’t reach your account host. Check your connection and try again.',
+    SERVER_ERROR: 'Your account host ran into a problem answering. Try again in a moment.',
     INVALID_RESPONSE:
-      'That address answered, but not the way a server should. Check the address you entered.',
+      'That address isn’t an account host. Check it and try again.',
   };
 
   function domainErrorCopy(code: string): string {
@@ -95,7 +95,7 @@
     <p class="status u-status-text">{domainErrorCopy(domains.code)}</p>
     <Button onclick={loadDomains}>Try again</Button>
   {:else if domains.kind === 'none'}
-    <p class="status u-status-text">This server has no handle domains configured. Please contact your operator.</p>
+    <p class="status u-status-text">This host isn’t offering handles right now. Contact whoever runs it.</p>
   {:else}
     <TextField
       bind:value={label}

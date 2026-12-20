@@ -4,14 +4,14 @@ description: Approve sign-in to a third-party ATProtocol app with your wallet â€
 ---
 
 Obsign identities don't have a password. The keys that prove who you are live
-on your device, so there's nothing for an app to check against a server.
+on your device, so there's nothing for an app to check against a host.
 Instead, you approve each sign-in in the wallet: your device key does the
 proving, confirmed with Face ID or Touch ID, and no password is ever involved.
 
 ## How it works
 
 When you sign in to an ATProtocol app with an Obsign identity, the app sends
-you to your server's sign-in page. Instead of a password box, that page shows
+you to your host's sign-in page. Instead of a password box, that page shows
 three ways to hand the request to your wallet:
 
 - a short **typed code**,
@@ -46,7 +46,7 @@ link and it opens Obsign straight to the approval. No typing, no scanning.
 
 ### Or let the sign-in come to you
 
-If your server supports push notifications and you've allowed them, the wallet
+If your account host supports push notifications and you've allowed them, the wallet
 can also prompt you the moment a sign-in is requested for your account. Tapping
 the notification opens the same approval screen. On this path the sign-in page
 also shows a **two-digit number**, and the wallet asks you to type it before it
@@ -57,8 +57,8 @@ you're approving, so a stray prompt can't be granted with a reflexive tap.
 
 The QR, the handoff link, and the push notification carry only a request id â€”
 never the app name, origin, or permissions. Obsign takes that id and fetches
-the real details **from your own server**, then shows you those. A doctored QR
-can't trick you into approving something other than what your server actually
+the real details **from your own host**, then shows you those. A doctored QR
+can't trick you into approving something other than what your account host actually
 recorded: what you see in the preview is the source of truth, not what the
 code claimed.
 

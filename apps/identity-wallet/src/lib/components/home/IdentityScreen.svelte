@@ -249,7 +249,7 @@
           so a restored or replaced device arrives without it. <strong>The identity itself is
           unaffected</strong>: it is intact on the public record, and your recovery shares still
           control it. Only this device's ability to act for it is gone, which is why changing
-          the handle, moving servers, and repairing the endpoint are unavailable here.
+          the handle, moving hosts, and repairing the endpoint are unavailable here.
           Recovering issues a new key on this device and installs it as the identity's
           deciding key.
         </p>
@@ -293,7 +293,7 @@
       title="Move or rebuild"
       subtitle={pdsUrl
         ? `Currently hosted on ${hostOf(pdsUrl)}`
-        : 'Move to another server, or rebuild from your backup'}
+        : 'Move to a new host, or rebuild from your backup'}
       onclick={onmoveorrebuild}
     >
       {#snippet icon()}

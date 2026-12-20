@@ -229,7 +229,7 @@ export function summarize(
         headline: 'Checking the public record',
         detail: checked
           ? `Last checked ${formatCheckedAgo(checked, now)}`
-          : 'Asking plc.directory about each identity now',
+          : 'Checking the public directory for each identity now',
       };
     }
     return {

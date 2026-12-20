@@ -20,7 +20,7 @@
 </script>
 
 <OnboardingShell
-  title="This server can't create identities"
+  title="This host can't create identities"
   subtitle="Everything else in Obsign works here — creating a brand-new identity is the one thing it can't do."
   {onback}
 >
@@ -48,7 +48,7 @@
 
   <p class="body">
     Creating an identity means this device writes its first record and holds the master key
-    from that moment on. A server has to be built to accept that, and this one isn't.
+    from that moment on. A host has to be built to accept that, and this one isn't.
   </p>
   <p class="body">
     Importing one works here. You still get the key on this device, tamper monitoring, the
@@ -57,7 +57,7 @@
 
   <div class="actions">
     <Button onclick={onimport}>Import an identity</Button>
-    <Button variant="secondary" onclick={onchangeserver}>Use a different server</Button>
+    <Button variant="secondary" onclick={onchangeserver}>Use a different host</Button>
   </div>
 </OnboardingShell>
 

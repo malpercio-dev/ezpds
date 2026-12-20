@@ -24,7 +24,7 @@
 
   const STEPS: { id: StepId; label: string }[] = [
     { id: 'rotate', label: 'Retire the old backup shares' },
-    { id: 'escrow', label: 'Escrow a new share with your server' },
+    { id: 'escrow', label: 'Give your host a new share' },
     { id: 'local', label: 'Store the new iCloud share' },
   ];
 
@@ -72,9 +72,9 @@
     if (isCodedError(raw)) {
       switch ((raw as ShareRecoveryError).code) {
         case 'SESSION_FAILED':
-          return "Couldn't sign in to your server to deposit the new escrow share.";
+          return "Couldn't sign in to your account host to give it the new share.";
         case 'ESCROW_DEPOSIT_FAILED':
-          return "Your server refused the new escrow share.";
+          return "Your account host refused the new share.";
         case 'PLC_DIRECTORY_ERROR':
           return 'The public record rejected the update. Try again in a moment.';
         case 'SIGNING_FAILED':
@@ -178,7 +178,7 @@
       <p class="error-text u-error-text">{failure}</p>
       {#if escrowFailed}
         <p class="error-detail">
-          You can retry, or continue without server escrow — then only your iCloud share and your
+          You can retry, or continue without your host’s copy — then only your iCloud share and your
           saved share protect this identity, and you can re-enable escrow later from settings.
         </p>
       {/if}

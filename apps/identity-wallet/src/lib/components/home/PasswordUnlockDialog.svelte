@@ -181,7 +181,7 @@
       case 'INSECURE_HOST_URL':
         return `Can't sign in securely: ${request.pdsUrl} isn't served over HTTPS. Your password won't be sent over an unencrypted connection.`;
       case 'UNSUPPORTED_HOST':
-        return `Couldn't reach the server hosting ${who}. Check your connection and try again.`;
+        return `Couldn't reach the account host for ${who}. Check your connection and try again.`;
       case 'RATE_LIMITED':
         return formatRateLimitMessage(err.retryAfter);
       case 'SERVER_REJECTED':
@@ -217,7 +217,7 @@
             {pending.request.pdsUrl} emailed a one-time code to the address on
             <strong>{identifier}</strong>. Enter it to finish signing in.
           {:else}
-            This server doesn't support passwordless sign-in, so it needs your account password
+            This host doesn't support passwordless sign-in, so it needs your account password
             to open a session. It's sent once, to {pending.request.pdsUrl}, and never stored.
           {/if}
         </p>

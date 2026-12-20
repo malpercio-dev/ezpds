@@ -252,7 +252,7 @@
     <h2>Text fields</h2>
     <div class="stack">
       <TextField label="Device label" bind:value={label} placeholder="e.g. Operator iPhone" />
-      <TextField label="Relay URL" bind:value={relayUrl} mono type="url" inputmode="url" />
+      <TextField label="Server URL" bind:value={relayUrl} mono type="url" inputmode="url" />
       <TextField
         label="Pairing code"
         value="bad-code"

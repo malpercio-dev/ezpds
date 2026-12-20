@@ -38,7 +38,7 @@
 
   const LEGS: { id: LegId; label: string }[] = [
     { id: 'account', label: 'Create destination account' },
-    { id: 'repo', label: 'Transfer repository' },
+    { id: 'repo', label: 'Copy your posts and data' },
     { id: 'blobs', label: 'Transfer blobs' },
     { id: 'spaces', label: 'Transfer spaces' },
     { id: 'preferences', label: 'Transfer preferences' },
@@ -107,17 +107,17 @@
       const err = raw as MigrationError;
       switch (err.code) {
         case 'DESTINATION_UNREACHABLE':
-          return "Couldn't reach the destination server.";
+          return "Couldn't reach the new host.";
         case 'SOURCE_AUTH_FAILED':
-          return 'Your sign-in on the old server expired. Sign in again.';
+          return 'Your sign-in on the old host expired. Sign in again.';
         case 'SERVICE_AUTH_FAILED':
-          return "Couldn't authorize with the destination server.";
+          return "Couldn't authorize with the new host.";
         case 'ACCOUNT_CREATION_FAILED':
-          return "Couldn't create the account on the destination server.";
+          return "Couldn't create the account on the new host.";
         case 'DESTINATION_CONFLICT':
-          return 'The destination server already has an account that conflicts with this identity.';
+          return 'The new host already has an account that conflicts with this identity.';
         case 'REPO_TRANSFER_FAILED':
-          return "Couldn't transfer the repository.";
+          return "Couldn't copy your posts and data.";
         case 'RATE_LIMITED':
           return formatRateLimitMessage(err.retryAfter);
         case 'BLOB_TRANSFER_FAILED':
@@ -128,8 +128,8 @@
           return "Couldn't transfer your spaces.";
         case 'SPACE_VERIFICATION_FAILED':
           return err.spaces.length === 1
-            ? "One space on your new server doesn't match your old server."
-            : `${err.spaces.length} spaces on your new server don't match your old server.`;
+            ? "One space on your new host doesn't match your old host."
+            : `${err.spaces.length} spaces on your new host don't match your old host.`;
         case 'PREFERENCES_TRANSFER_FAILED':
           return "Couldn't transfer preferences.";
         case 'VERIFICATION_INCOMPLETE':
@@ -286,13 +286,13 @@
 
   {#if unsupportedSpaces}
     <div class="loss-box" role="alert">
-      <p class="loss-title">Your new server can't hold spaces</p>
+      <p class="loss-title">Your new host can't hold spaces</p>
       <p class="loss-lede">
         {unsupportedSpaces.length === 1
-          ? 'You have a space on your old server.'
-          : `You have ${unsupportedSpaces.length} spaces on your old server.`}
-        Your new server doesn't support spaces, so none of them have been moved. If you continue,
-        your spaces stay on your old server and won't be part of your new account.
+          ? 'You have a space on your old host.'
+          : `You have ${unsupportedSpaces.length} spaces on your old host.`}
+        Your new host doesn't support spaces, so none of them have been moved. If you continue,
+        your spaces stay on your old host and won't be part of your new account.
       </p>
       <ul class="loss-list">
         {#each unsupportedSpaces as space (space)}

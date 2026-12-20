@@ -1,6 +1,6 @@
 # Writing style guide
 
-Last verified: 2026-08-03
+Last verified: 2026-12-20
 
 Rules for every prose surface in this repo: the docs site, marketing copy, in-app
 strings, code comments, and AGENTS.md files. The dream routine and doc-editing
@@ -67,6 +67,10 @@ reading and when:
   machinery is the screen's whole purpose.
 - **Operator register:** the wallet's advanced tier and all of the admin
   companion. Machinery is the content here. The voice rules still apply.
+
+The plain words for protocol nouns on the user register live in
+[GLOSSARY.md](../GLOSSARY.md) → "User-facing words". "Account host" replaces
+PDS and "server"; "your home on the network" is how a screen explains one.
 
 Screens add rules the docs tiers never needed:
 

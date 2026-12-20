@@ -28,17 +28,17 @@ homes:
   marked for **iCloud Keychain** sync, so it can reach your other Apple
   devices. Obsign can confirm it wrote the share; only Apple can deliver it,
   and with iCloud Keychain switched off it stays on this device.
-- **Share 2 of 3** is held in your **server's escrow**.
+- **Share 2 of 3** is held in your **host's escrow**.
 - **Share 3 of 3** is **yours to save**. Obsign shows it as a numbered
   **word phrase** (with a QR form for machines) and a Copy button; keep it
   somewhere durable.
 
 The split happens **on your device**: your phone generates the recovery secret
-and hands the server Share 2 and nothing else. No server database, and no
+and hands your account host Share 2 and nothing else. No host database, and no
 backup of one, can ever reconstruct your secret.
 
 You confirm you've saved Share 3 before you can continue. Obsign already holds
-two shares for you (one in this device's Keychain, one in your server's
+two shares for you (one in this device's Keychain, one in your host's
 escrow), so saving Share 3 anywhere independent of your phone gives you a
 second, self-controlled path back in.
 
@@ -54,14 +54,14 @@ Lost the phone entirely? On a new device, choose **I lost access to my wallet**
 on Obsign's first screen. Any two of your three shares bring the identity back:
 
 - **The common path.** Share 1 loads automatically if iCloud Keychain carried
-  it to the new device, and Obsign asks your server to release its escrowed
+  it to the new device, and Obsign asks your account host to release its escrowed
   Share 2. The release is slow on purpose: a single-use code is emailed to your
   account address, and after you enter it the share stays **pending for a delay
   window** before it can be collected. The wait is shown in the app, and a
   pending release can be cancelled, so a stolen mailbox alone cannot quietly
   drain your escrow.
 - **The sovereign path.** Share 1 plus the Share 3 word phrase you saved. This
-  path reconstructs everything locally and asks your server for nothing.
+  path reconstructs everything locally and asks your account host for nothing.
 - **Share 2 + Share 3.** The escrowed share plus your word phrase. This works
   with no Share 1 at all, which is why saving Share 3 is not optional.
 
@@ -92,7 +92,7 @@ rotation resumes where it left off if it's interrupted.
 :::note[Created your identity a while ago?]
 Identities created before on-device recovery keys show a calm **Add a recovery
 key** prompt on the home screen. Accepting it re-runs the split with your
-device doing the generating (the server receives only Share 2) and walks you
+device doing the generating (your account host receives only Share 2) and walks you
 through saving a new Share 3. Every step is additive and resumable; your device
 key never moves, so an interrupted upgrade never leaves you worse off than
 before.

@@ -71,7 +71,7 @@
   let scopeDescriptions = $derived(preview ? describeScopes(preview.scopes) : []);
 
   const REGISTRATION_TYPE_LABELS: Record<string, string> = {
-    service_auth: 'Requested for your account by this server',
+    service_auth: 'Requested for your account by this host',
     identity_assertion: 'Vouched for by a trusted identity provider',
     anonymous: 'Registered directly by the agent',
   };
@@ -96,12 +96,12 @@
       case 'ACCESS_DENIED':
         return {
           title: 'This request belongs to a different account',
-          body: 'The agent asked to connect to another account on this server. Nothing was approved.',
+          body: 'The agent asked to connect to another account on this host. Nothing was approved.',
         };
       case 'RATE_LIMITED':
         return {
           title: 'Too many attempts',
-          body: 'Your server paused code checks for a few minutes. Wait, then try again.',
+          body: 'Your account host paused code checks for a few minutes. Wait, then try again.',
         };
       default:
         return null;
@@ -133,7 +133,7 @@
       } else if (c === 'NOT_AUTHENTICATED' || c === 'SESSION_LOCKED') {
         codeError = 'Your session for this identity has expired. Reopen it from My agents and try again.';
       } else {
-        codeError = 'Could not reach your server. Check your connection and try again.';
+        codeError = 'Could not reach your account host. Check your connection and try again.';
       }
     }
   }
@@ -160,7 +160,7 @@
       const terminal = ceremonyFailure(errorCode(e));
       ceremonyError = terminal ?? {
         title: 'Approval did not go through',
-        body: 'Your server could not complete the approval. Nothing was granted — you can try again.',
+        body: 'Your account host could not complete the approval. Nothing was granted — you can try again.',
       };
     }
   }
@@ -221,7 +221,7 @@
       const terminal = ceremonyFailure(c);
       ceremonyError = terminal ?? {
         title: 'The account was not created',
-        body: 'Your server could not finish creating the agent’s account. Nothing was created — you can try again.',
+        body: 'Your account host could not finish creating the agent’s account. Nothing was created — you can try again.',
       };
     }
   }
@@ -335,7 +335,7 @@
   {:else if phase === 'handle' || phase === 'minting'}
     <div class="body">
       <p class="lede u-body-copy">
-        The agent gets its own account on your server — its own handle and its own record, separate
+        The agent gets its own account on your account host — its own handle and its own record, separate
         from yours. Its recovery key is derived from your recovery seed, so this identity stays in
         control of it and no one else can take it over.
       </p>
@@ -354,10 +354,10 @@
       />
       <p class="fine u-fine">
         {#if preview?.handleHint}
-          The agent proposed this handle. Change it to anything your server accepts — it is your
+          The agent proposed this handle. Change it to anything your account host accepts — it is your
           decision, not its.
         {:else}
-          Pick a handle your server accepts. You can change it later.
+          Pick a handle your account host accepts. You can change it later.
         {/if}
       </p>
 

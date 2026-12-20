@@ -23,7 +23,7 @@
 
   const SHARE_HOMES: Record<number, string> = {
     1: 'iCloud Keychain share',
-    2: 'Server escrow share',
+    2: 'Your host’s share',
     3: 'Your saved backup share',
   };
 
@@ -90,12 +90,12 @@
 
   {#if !haveTwo}
     <div class="option">
-      <p class="option-title">Ask your server for its share</p>
+      <p class="option-title">Ask your account host for its share</p>
       <p class="option-copy">
-        Your server holds Share 2 in escrow. Releasing it needs a code sent to your account email,
+        Your host keeps Share 2 for you. Releasing it needs a code sent to your account email,
         and may include a waiting period you can cancel from any signed-in device.
       </p>
-      <Button variant="secondary" onclick={onescrow}>Request escrow share</Button>
+      <Button variant="secondary" onclick={onescrow}>Ask your host for its share</Button>
     </div>
 
     <div class="option">

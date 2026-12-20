@@ -50,13 +50,13 @@
       case 'GUARD_REJECTED':
         return 'The rotation was blocked by a safety check and was not signed.';
       case 'ROTATION_FAILED':
-        return 'The server rejected the rotation. Please try again.';
+        return 'Your account host rejected the rotation. Please try again.';
       case 'PLC_DIRECTORY_ERROR':
         return 'The identity directory had a problem. Please try again shortly.';
       case 'SERVER_ERROR':
-        return 'The server couldn’t complete this step. Please try again.';
+        return 'Your account host couldn’t complete this step. Please try again.';
       case 'NETWORK_ERROR':
-        return 'Couldn’t reach the server. Check your connection.';
+        return 'Couldn’t reach your account host. Check your connection.';
       case 'NO_PENDING_ROTATION':
         return 'The prepared rotation expired. Go back and try again.';
       case 'DEVICE_KEY_UNUSABLE':
@@ -123,7 +123,7 @@
     </SealEmblem>
     <h1 class="s-title">Signing key rotated</h1>
     <p class="s-body">
-      Your hosting server now signs your data with a fresh key, and your identity record points at
+      Your account host now signs your data with a fresh key, and your identity record points at
       it. The old key no longer has any authority. It may take a few minutes to propagate across the
       network.
     </p>
@@ -134,8 +134,8 @@
     <ScreenHeader title="Rotate signing key" onback={onback} backLabel="Back to identity" />
 
     <p class="intro u-body-soft">
-      Your hosting server holds a key that signs this identity’s data. Rotating replaces it with a
-      freshly generated one — use this if you suspect the server’s key was exposed, or as periodic
+      Your account host holds a key that signs this identity’s data. Rotating replaces it with a
+      freshly generated one — use this if you suspect the host’s key was exposed, or as periodic
       hygiene. Your device key is untouched and stays in control.
     </p>
 

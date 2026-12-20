@@ -19,21 +19,21 @@ device photos.
 ## Getting started
 
 The first launch asks a single question — what's your situation? — and routes you
-from your answer: starting fresh, bringing in an account you already have,
-rebuilding from your backup shares, or getting off a server that's gone.
+from your answer: bringing in an account you already have, starting fresh,
+rebuilding from your backup shares, or getting off a host that's gone.
 
 <figure>
-  <img src="/screenshots/wallet/welcome.png" alt="Obsign welcome screen, 'Add an identity — what's your situation?', with 'I have an account somewhere', 'Starting fresh', 'I lost access to my wallet', and 'My server is gone' options" width="280" />
+  <img src="/screenshots/wallet/welcome.png" alt="Obsign welcome screen, 'Add an identity — what's your situation?', with 'I have an account somewhere', 'Starting fresh', 'I lost access to my wallet', and 'My account host shut down' options" width="280" />
   <figcaption>First launch: one situation question, routed to the matching flow.</figcaption>
 </figure>
 
-Creating an identity needs a Custos server. Point the wallet at one that only speaks the
-standard lexicons and it says so on the server screen, before you have filled anything in,
+Creating an identity needs a Custos host. Point the wallet at one that only speaks the
+standard lexicons and it says so on the host screen, before you have filled anything in,
 with import one tap away.
 
 <figure>
-  <img src="/screenshots/wallet/create-unavailable.png" alt="Obsign screen reading 'This server can't create identities', naming the configured host, with 'Import an identity' and 'Use a different server' buttons" width="280" />
-  <figcaption>An honest early stop: this server can host your identity, it just can't create one.</figcaption>
+  <img src="/screenshots/wallet/create-unavailable.png" alt="Obsign screen reading 'This host can't create identities', naming the configured host, with 'Import an identity' and 'Use a different host' buttons" width="280" />
+  <figcaption>An honest early stop: this host can keep your identity, it just can't create one.</figcaption>
 </figure>
 
 ## Recovering from backup shares
@@ -49,17 +49,17 @@ Share 3 takes its place. See [2-of-3 Shamir backup](/user/backup/#recovering-wit
   <figcaption>Recovery starts from a handle or DID; Share 1 auto-loads from the Keychain when it is present.</figcaption>
 </figure>
 
-With one share in hand, the second can come from your server's escrow (released with an
+With one share in hand, the second can come from your host's escrow (released with an
 emailed code) or from the word-phrase backup you saved.
 
 <figure>
   <img src="/screenshots/wallet/recover-shares.png" alt="Obsign share-collection screen showing one of two shares collected, with escrow and manual-entry options" width="280" />
-  <figcaption>Collecting two of three shares: ask the server for its escrow share, or enter a saved one.</figcaption>
+  <figcaption>Collecting two of three shares: ask your account host for its escrow share, or enter a saved one.</figcaption>
 </figure>
 
-A server can hold the escrow share for a waiting period before handing it over. The delay
+A host can hold the escrow share for a waiting period before handing it over. The delay
 is a protection — anyone still signed in to your account can stop a release they didn't
-ask for, and the wait continues on the server even if you close the app.
+ask for, and the wait continues on your account host even if you close the app.
 
 <figure>
   <img src="/screenshots/wallet/recover-escrow-pending.png" alt="Obsign escrow release wait screen showing when the share becomes available and a 'Check again' button" width="280" />
@@ -83,11 +83,11 @@ A single wallet can hold several identities; the root-key badge is tracked per i
 </figure>
 
 Tapping an identity opens its DID document, decoded. A current-model identity carries
-three rotation keys — your device key, your recovery key, and the server's key.
+three rotation keys — your device key, your recovery key, and the host's key.
 
 <figure>
   <img src="/screenshots/wallet/identity-detail.png" alt="Obsign identity detail showing the decoded DID document with three rotation keys" width="280" />
-  <figcaption>An identity's DID document — identifier, handle, all three rotation keys (device, recovery, PDS), services.</figcaption>
+  <figcaption>An identity's DID document — identifier, handle, all three keys that can change it (device, recovery, and your host’s), services.</figcaption>
 </figure>
 
 An identity created before the recovery-key model was introduced is offered a calm,
@@ -122,20 +122,20 @@ account can be removed for good.
   <figcaption>The agents you've approved, with their permissions and activity record.</figcaption>
 </figure>
 
-When your server starts allowing agents more than one of yours holds, its page shows **More
-permissions available**. Tapping it lists everything the server allows, with the new
-permissions marked, and one approval grants the whole set. If your server stops allowing a
-permission, the agent's page shows it as suspended; it comes back on its own if the server
+When your account host starts allowing agents more than one of yours holds, its page shows **More
+permissions available**. Tapping it lists everything your account host allows, with the new
+permissions marked, and one approval grants the whole set. If your account host stops allowing a
+permission, the agent's page shows it as suspended; it comes back on its own if your account host
 allows it again.
 
 <figure>
   <img src="/screenshots/wallet/agent-more-permissions.png" alt="Obsign 'More permissions' screen listing an agent's permissions, two of them tagged 'New'" width="280" />
-  <figcaption>Approving more permissions: everything the server allows, with the new ones marked.</figcaption>
+  <figcaption>Approving more permissions: everything your account host allows, with the new ones marked.</figcaption>
 </figure>
 
 <figure>
   <img src="/screenshots/wallet/agent-suspended.png" alt="An agent's permissions with one struck through and tagged 'Suspended'" width="280" />
-  <figcaption>A permission the server no longer allows, suspended until it does again.</figcaption>
+  <figcaption>A permission your account host no longer allows, suspended until it does again.</figcaption>
 </figure>
 
 ## Settings
@@ -151,12 +151,12 @@ The **Media backup** screen (opened from an identity) holds two backups you cont
 media and your posts.
 
 Choosing **Back up media** keeps your own content-verified copy of that account's photos
-and video in iCloud Drive, restorable to your server byte for byte if the server ever
+and video in iCloud Drive, restorable to your account host byte for byte if your host ever
 loses the originals. The mirror size is always shown.
 
 <figure>
-  <img src="/screenshots/wallet/media-backup.png" alt="Obsign media-backup screen showing 3 items backed up, 8.7 MB of iCloud storage, and 'Back up now' and 'Restore to server' actions" width="280" />
-  <figcaption>The media backup for one identity: how much is mirrored, back up now, or restore it to the server.</figcaption>
+  <img src="/screenshots/wallet/media-backup.png" alt="Obsign media-backup screen showing 3 items backed up, 8.7 MB of iCloud storage, and 'Back up now' and 'Restore to host' actions" width="280" />
+  <figcaption>The media backup for one identity: how much is mirrored, back up now, or restore it to your account host.</figcaption>
 </figure>
 
 A **Media backup** section in Settings keeps opted-in identities topped up in the
@@ -170,7 +170,7 @@ cellular data.
 
 Below the media controls, **Back up your posts** mirrors an integrity-checked snapshot of your
 repository — every post, like, follow, and profile edit — into the same iCloud Drive. It's the
-one part of your account that otherwise lives only on your server.
+one part of your account that otherwise lives only on your account host.
 
 <figure>
   <img src="/screenshots/wallet/repo-backup.png" alt="Obsign 'Back up your posts' section showing a 2.3 MB repository snapshot backed up to iCloud, with a 'Back up posts now' action" width="280" />

@@ -56,7 +56,7 @@
   <div class="options">
     <NavRow
       title="I have an account somewhere"
-      subtitle="Hold the keys to a Bluesky or ATProto account you already use"
+      subtitle="Take charge of a Bluesky account (or similar) you already have"
       onclick={onexisting}
     >
       {#snippet icon()}
@@ -66,7 +66,7 @@
 
     <NavRow
       title="Starting fresh"
-      subtitle="Invite only for now: you need a claim code from a host"
+      subtitle="Invite only for now: you need a claim code from an account host"
       onclick={onfresh}
     >
       {#snippet icon()}
@@ -85,7 +85,7 @@
     </NavRow>
 
     <NavRow
-      title="My server is gone"
+      title="My account host shut down"
       subtitle="Your host disappeared and you need the identity somewhere else"
       onclick={onservergone}
     >

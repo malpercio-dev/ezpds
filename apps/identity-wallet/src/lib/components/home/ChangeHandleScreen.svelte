@@ -130,8 +130,8 @@
         // On the custom path a 400 usually means the server could not verify the
         // handle's resolution, not that the name is malformed — say so.
         return mode === 'custom'
-          ? 'The server couldn’t verify this handle points at your identity. Re-check the DNS record and try again.'
-          : 'That handle isn’t valid on this server. Try a different one.';
+          ? 'Your account host couldn’t verify this handle points at your identity. Re-check the DNS record and try again.'
+          : 'That handle isn’t valid on this host. Try a different one.';
       case 'WALLET_NOT_AUTHORIZED':
         return 'This wallet isn’t authorized to change this identity’s handle.';
       case 'RATE_LIMITED':
@@ -143,11 +143,11 @@
       case 'PLC_DIRECTORY_ERROR':
         return 'The directory rejected the change. Please try again.';
       case 'UPDATE_HANDLE_FAILED':
-        return 'The server rejected the handle change. Please try again.';
+        return 'Your account host rejected the handle change. Please try again.';
       case 'SERVER_ERROR':
-        return 'The server couldn’t complete this step. Please try again.';
+        return 'Your account host couldn’t complete this step. Please try again.';
       case 'NETWORK_ERROR':
-        return 'Couldn’t reach the server. Check your connection.';
+        return 'Couldn’t reach your account host. Check your connection.';
       case 'DEVICE_KEY_UNUSABLE':
         return DEVICE_KEY_UNUSABLE_MESSAGE;
       default:
@@ -285,8 +285,8 @@
 
         {#if customValid && customServedDomain}
           <p class="status u-status-text" role="status">
-            <span class="handle">{normalizedCustom}</span> is on this server’s own domain —
-            use the server domain option below instead; no DNS record is needed.
+            <span class="handle">{normalizedCustom}</span> is on this host’s own domain —
+            use the host domain option below instead; no DNS record is needed.
           </p>
         {:else if customValid}
           <div class="dns-panel">
@@ -312,7 +312,7 @@
                     Record verified — <span class="handle">{normalizedCustom}</span> points at this identity.</p>
                 {:else if dnsCurrent.result.status === 'PROPAGATING'}
                   <p class="dns-msg verdict"><span class="glyph" aria-hidden="true">◔</span>
-                    Record found, but your hosting server can’t see it yet. DNS changes can
+                    Record found, but your account host can’t see it yet. DNS changes can
                     take a few minutes to propagate — check again shortly.</p>
                 {:else if dnsCurrent.result.status === 'WRONG_DID'}
                   <p class="dns-msg verdict"><span class="glyph" aria-hidden="true">!</span>
@@ -336,19 +336,19 @@
 
         <Button disabled={!dnsVerified || customServedDomain} onclick={submitCustom}>Change handle</Button>
         <button type="button" class="mode-toggle" onclick={() => (mode = 'served')}>
-          Use a server domain instead
+          Use a host domain instead
         </button>
       </div>
     {:else if phase.kind === 'loading'}
       <div class="center"><Spinner size={28} label="Loading available handle domains" /></div>
     {:else if phase.kind === 'load_error'}
-      <p class="status u-status-text">Couldn’t reach the hosting server to load handle domains.</p>
+      <p class="status u-status-text">Couldn’t reach the account host to load handle domains.</p>
       <Button onclick={loadDomains}>Try again</Button>
       <button type="button" class="mode-toggle" onclick={() => (mode = 'custom')}>
         Use a domain you own instead
       </button>
     {:else if phase.kind === 'no_domains'}
-      <p class="status u-status-text">This identity’s hosting server has no handle domains configured.</p>
+      <p class="status u-status-text">This identity’s account host has no handle domains configured.</p>
       <button type="button" class="mode-toggle" onclick={() => (mode = 'custom')}>
         Use a domain you own instead
       </button>

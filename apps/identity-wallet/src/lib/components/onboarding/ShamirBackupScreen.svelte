@@ -139,12 +139,12 @@
       </span>
       <div>
         <p class="part-label">Share 2 of 3</p>
-        <p class="part-desc">Held in your server's escrow</p>
+        <p class="part-desc">Kept by your account host</p>
       </div>
     </div>
   {:else}
     <p class="self-held-note">
-      Your server doesn't hold recovery shares, so Shares 2 and 3 are both yours to keep. Any
+      Your account host doesn't hold recovery shares, so Shares 2 and 3 are both yours to keep. Any
       two of the three shares restore this identity — store these two apart from each other.
     </p>
   {/if}
