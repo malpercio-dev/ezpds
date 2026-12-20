@@ -47,7 +47,8 @@ use crate::db::pending_oauth_authorizations::{
     OAuthConsentAuditEventType,
 };
 use crate::oauth_templates::{
-    build_code_redirect, error_page, error_redirect, render_consent_page, WalletConsentPath,
+    build_code_redirect, error_page, error_redirect, render_consent_page, SignInPaths,
+    WalletConsentPath,
 };
 use custos_core::auth::password::{verify_password, VerifyResult, TIMING_DUMMY_HASH};
 use custos_core::auth::rate_limit::{clear_failures, is_rate_limited, record_failure};
@@ -635,18 +636,30 @@ pub async fn get_authorization(
         Err(desc) => return redirect_err("invalid_scope", &desc),
     };
 
+    let langs = custos_core::scope_display::preferred_languages(
+        headers
+            .get(axum::http::header::ACCEPT_LANGUAGE)
+            .and_then(|v| v.to_str().ok()),
+    );
+
     // User-legible text for any `space:` tokens. Best-effort by design: unlike the `include:`
-    // expansion above, this changes only the labels — the checkbox values stay the raw tokens —
+    // expansion above, this changes only the labels — the toggle values stay the raw tokens —
     // so a failed lookup degrades to the raw NSID instead of failing the page.
     let spaces = custos_core::scope_display::resolve_space_displays(
         &state,
         &state.space_type_cache,
         &display_scope,
-        &custos_core::scope_display::preferred_languages(
-            headers
-                .get(axum::http::header::ACCEPT_LANGUAGE)
-                .and_then(|v| v.to_str().ok()),
-        ),
+        &langs,
+    )
+    .await;
+
+    // Each permission set's title and detail, so it reads as one card. Served from the cache
+    // the expansion above just filled; labels only, like `spaces`.
+    let sets = custos_core::auth::permission_sets::describe_include_scopes(
+        &state,
+        &state.permission_set_cache,
+        &params.scope,
+        &langs,
     )
     .await;
 
@@ -662,6 +675,16 @@ pub async fn get_authorization(
         &display_scope,
     )
     .await;
+    // Which ways to approve the page offers: the hinted account's, or a choice when the client
+    // named none (or one this host doesn't have). A lookup failure only costs the tailoring.
+    let paths = match params.login_hint.as_deref() {
+        Some(hint) => match resolve_identifier(&state.db, hint).await {
+            Ok(Some(account)) if account.password_hash.is_none() => SignInPaths::WalletOnly,
+            Ok(Some(_)) => SignInPaths::PasswordFirst,
+            _ => SignInPaths::Choose,
+        },
+        None => SignInPaths::Choose,
+    };
     let wallet = wallet_codes.as_ref().map(|pending| WalletConsentPath {
         user_code: &pending.user_code,
         request_id: &pending.request_id,
@@ -685,7 +708,9 @@ pub async fn get_authorization(
         params.login_hint.as_deref(),
         None,
         wallet.as_ref(),
+        paths,
         &spaces,
+        &sets,
         params.client_scope.as_deref(),
     ))
     .into_response()
@@ -1059,7 +1084,12 @@ pub async fn post_authorization(State(state): State<CoreState>, body: String) ->
             // The password-error re-render creates no pending request, so the wallet path is
             // omitted here; the user retries the password form (or reloads to get the wallet code).
             None,
+            SignInPaths::PasswordFirst,
             &spaces,
+            // No set titles here: describing them could mean network I/O before the rate-limit
+            // gate, for the reason `spaces` above resolves nothing. The scope is already
+            // expanded, so its tokens still fold into cards by resource.
+            &[],
             Some(form.client_scope.as_str()),
         ))
         .into_response()
@@ -1190,13 +1220,20 @@ pub async fn post_authorization(State(state): State<CoreState>, body: String) ->
     };
 
     // Reduce to the user's actually-checked permissions: `atproto` is always granted
-    // (never a checkbox); every other token is granted only if its checkbox was left checked.
-    // Filtering `expanded_scope`'s own tokens (rather than trusting `granted_scope` values
-    // directly) means a tampered/injected checkbox value that was never part of the requested
-    // set is simply not present to match against — it can't add scope, only remove it.
+    // (never a toggle); every other token is granted only if a toggle carrying it was left
+    // checked. One card's toggle carries all of its tokens, space-joined, so each value is split
+    // back into tokens. Filtering `expanded_scope`'s own tokens (rather than trusting
+    // `granted_scope` values directly) means a tampered/injected value that was never part of
+    // the requested set is simply not present to match against — it can't add scope, only
+    // remove it.
+    let checked: std::collections::HashSet<&str> = form
+        .granted_scope
+        .iter()
+        .flat_map(|g| g.split_whitespace())
+        .collect();
     let granted_tokens: Vec<&str> = expanded_scope
         .split_whitespace()
-        .filter(|t| *t == "atproto" || form.granted_scope.iter().any(|g| g == t))
+        .filter(|t| *t == "atproto" || checked.contains(t))
         .collect();
     let granted_scope =
         match custos_core::auth::oauth_scopes::normalize_scope_request(&granted_tokens.join(" ")) {
@@ -1699,6 +1736,56 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(match_codes, 0);
+    }
+
+    async fn consent_html_for_hint(state: custos_core::CoreState, hint: Option<&str>) -> String {
+        let mut params = par_params();
+        if let Some(hint) = hint {
+            params["login_hint"] = hint.into();
+        }
+        let resp = get_authorize_via_par(state, params).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 65536).await.unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    /// A passwordless account can only approve in Obsign, so the page offers nothing else.
+    #[tokio::test]
+    async fn a_hinted_passwordless_account_sees_only_the_wallet_path() {
+        let html = consent_html_for_hint(
+            state_with_client_and_mobile_account().await,
+            Some(TEST_HANDLE),
+        )
+        .await;
+        assert!(html.contains("id=\"wallet-path\""));
+        assert!(!html.contains("name=\"password\""), "{html}");
+        assert!(html.contains("value=\"deny\""), "Deny stays on the page");
+    }
+
+    /// A password account leads with the password form, with Obsign one tap away.
+    #[tokio::test]
+    async fn a_hinted_password_account_leads_with_the_password_form() {
+        let html = consent_html_for_hint(
+            state_with_client_and_account_with_password(TEST_PASSWORD).await,
+            Some(TEST_HANDLE),
+        )
+        .await;
+        let password = html.find("name=\"password\"").expect("password form");
+        let wallet = html
+            .find("Approve with Obsign instead")
+            .expect("wallet fallback");
+        assert!(password < wallet);
+    }
+
+    /// With no hint, or a hint this host doesn't know, the page asks how the user signs in.
+    #[tokio::test]
+    async fn an_unknown_or_missing_hint_asks_how_you_sign_in() {
+        for hint in [None, Some("nobody.example.com")] {
+            let html = consent_html_for_hint(state_with_client().await, hint).await;
+            assert!(html.contains("How do you sign in?"), "{hint:?}");
+            assert!(html.contains("<summary>Approve with Obsign</summary>"));
+            assert!(html.contains("<summary>Use a password</summary>"));
+        }
     }
 
     #[tokio::test]
@@ -2602,7 +2689,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn consent_page_groups_permissions_by_resource_type() {
+    async fn consent_page_shows_a_card_per_capability() {
         let state = state_with_client().await;
         let mut params = par_params();
         params["scope"] = "atproto repo:app.bsky.feed.post identity:handle".into();
@@ -2611,20 +2698,40 @@ mod tests {
         let body = axum::body::to_bytes(resp.into_body(), 32768).await.unwrap();
         let html = std::str::from_utf8(&body).unwrap();
         assert!(
-            html.contains("Repository writes"),
-            "repo: scope should be grouped under a resource-type heading: {html}"
+            html.contains("<span class=\"pc-t\">Bluesky</span>"),
+            "a Bluesky collection should read as the Bluesky card: {html}"
         );
         assert!(
-            html.contains("Identity"),
-            "identity: scope should be grouped under a resource-type heading: {html}"
+            html.contains("<span class=\"pc-t\">Change your handle</span>"),
+            "identity:handle should read as its own card: {html}"
         );
         assert!(
             html.contains("name=\"granted_scope\""),
             "should render checkboxes"
         );
         assert!(
-            html.contains("value=\"repo:app.bsky.feed.post\" checked"),
+            html.contains("value=\"repo:app.bsky.feed.post\" form=\"consent-form\" checked"),
             "checkboxes should default to checked: {html}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_card_toggle_grants_every_token_it_carries() {
+        let state = state_with_client_and_account_with_password(TEST_PASSWORD).await;
+        let db = state.db.clone();
+        // One card's toggle carries both Bluesky tokens, space-joined; identity:handle's card
+        // was unchecked.
+        let form = include_scope_form(
+            "atproto repo:app.bsky.feed.like repo:app.bsky.feed.post identity:handle",
+            &["repo:app.bsky.feed.like repo:app.bsky.feed.post"],
+        );
+        let resp = post_authorize(state, &form).await;
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+        let location = resp.headers().get("location").unwrap().to_str().unwrap();
+        assert!(!location.contains("error="), "unexpected error: {location}");
+        assert_eq!(
+            stored_scope_for(&db, location).await,
+            "atproto repo:app.bsky.feed.like repo:app.bsky.feed.post",
         );
     }
 

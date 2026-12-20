@@ -12,7 +12,9 @@ use axum::response::{Html, Redirect};
 
 use crate::auth::oauth_response_mode::ResponseMode;
 use common::html::html_escape;
-use custos_core::scope_display::{AuthorityDisplay, SpaceDisplay, SpaceDisplayMap};
+use custos_core::auth::permission_sets::IncludedSetDisplay;
+use custos_core::consent_summary::{build_consent_summary, CardIcon, ConsentCard, Level};
+use custos_core::scope_display::SpaceDisplayMap;
 
 // ── Public rendering functions ────────────────────────────────────────────────
 /// Render the `state` parameter for an authorization response, or nothing at all.
@@ -140,12 +142,14 @@ const WALLET_HANDOFF_SCHEME: &str = "obsign";
 /// `login_hint` pre-populates the identifier field (from the ATProto `login_hint` param
 /// or from a previous failed submission so the user can correct their handle).
 /// `error` renders an error banner above the form when credential validation fails.
-/// `wallet` renders the wallet-approval path (typed code + handoff link + status polling) above
-/// the password form; `None` on a password-error re-render, where no pending request exists.
+/// `wallet` renders the wallet-approval path (typed code + handoff link + status polling); `None`
+/// on a password-error re-render, where no pending request exists. `paths` picks which ways to
+/// approve the page offers (see `SignInPaths`); without a wallet path it is the password form.
 /// `connector` is the connector resource the request named, if any; it renders the notice that
 /// the access is not tied to a device key (ADR-0042).
 /// `spaces` supplies the user-legible text for the request's `space:` tokens (see
-/// `custos_core::scope_display`); tokens missing from it render as the raw token.
+/// `custos_core::scope_display`); tokens missing from it render as the raw token. `sets` carries
+/// the request's permission sets, so each reads as one card under its publisher's title.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_consent_page(
     client_name: &str,
@@ -163,7 +167,9 @@ pub(super) fn render_consent_page(
     login_hint: Option<&str>,
     error: Option<&str>,
     wallet: Option<&WalletConsentPath>,
+    paths: SignInPaths,
     spaces: &SpaceDisplayMap,
+    sets: &[IncludedSetDisplay],
     client_scope: Option<&str>,
 ) -> String {
     // Monogram for the application mark — the first character of the client name.
@@ -192,49 +198,24 @@ pub(super) fn render_consent_page(
     html.push_str("    <div class=\"section-label\">Application</div>\n");
     html.push_str("    <div class=\"app\">\n      <span class=\"app-mark\">");
     html.push_str(&html_escape(&app_initial));
-    html.push_str("</span>\n      <span>\n        <div class=\"client-name\">");
+    html.push_str("</span>\n      <span class=\"app-text\">\n        <div class=\"client-name\">");
     html.push_str(&html_escape(client_name));
-    html.push_str("</div>\n        <div class=\"client-id\">");
-    html.push_str(&html_escape(client_id));
-    html.push_str("</div>\n      </span>\n    </div>\n");
+    html.push_str("</div>\n");
+    html.push_str(&render_client_origin(client_id));
+    html.push_str("      </span>\n    </div>\n");
 
     if let Some(connector) = connector {
         html.push_str(&render_connector_notice(connector));
     }
 
-    // Wallet path: shown first because it is the primary path for sovereign / passwordless
-    // accounts (which cannot use the password form at all). Scope reduction moves into the wallet
-    // for this path — the granted set is chosen there, not with the checkboxes below.
-    if let Some(w) = wallet {
-        html.push_str(&render_wallet_path(w));
-        html.push_str("    <div class=\"divider\"><span>or sign in with a password</span></div>\n");
-    }
+    // Permissions lead, as capability cards (`custos_core::consent_summary`). They sit above the
+    // wallet block, whose own no-JS form cannot nest inside the consent form, so each toggle
+    // joins the consent form by its `form` attribute instead. `atproto` is the mandatory base:
+    // always granted, never a toggle, and not worth a card of its own.
+    let cards = build_consent_summary(scope, sets, spaces);
+    html.push_str(&render_cards(&cards));
 
-    // The <form> opens BEFORE the permissions section: the `granted_scope` checkboxes
-    // must be form members or the browser silently omits them from the POST, and the
-    // consent reduction filter would strip every non-`atproto` grant the user approved.
-    html.push_str("    <form method=\"POST\" action=\"/oauth/authorize\">\n");
-
-    // Permissions: `atproto` is the mandatory base — always granted, never a checkbox.
-    // Everything else is grouped by resource type with a checked-by-default checkbox, so the
-    // user can deny individual permissions before approving.
-    html.push_str("    <div class=\"section-label\">Base access</div>\n");
-    html.push_str(
-        "    <div class=\"scopes\">\n        <span class=\"scope-tag\">atproto</span>\n    </div>\n",
-    );
-    html.push_str(&render_permission_groups(scope, spaces));
-    html.push_str("    <p class=\"scope-note\">Uncheck anything you don't want to grant — the app will only be able to do what's left checked.</p>\n");
-
-    // Sign in.
-    html.push_str("    <div class=\"section-label\">Sign in to approve</div>\n");
-    if let Some(msg) = error {
-        html.push_str("    <div class=\"error-banner\">");
-        html.push_str(ICON_ALERT);
-        html.push_str("<span>");
-        html.push_str(&html_escape(msg));
-        html.push_str("</span></div>\n");
-    }
-    for (name, value) in [
+    let hidden: Vec<(&str, &str)> = vec![
         ("client_id", client_id),
         ("redirect_uri", redirect_uri),
         ("code_challenge", code_challenge),
@@ -245,18 +226,94 @@ pub(super) fn render_consent_page(
         ("response_mode", response_mode.as_str()),
         ("resource", resource.unwrap_or_default()),
         ("client_scope", client_scope.unwrap_or_default()),
-    ] {
+    ];
+    // How the user approves (see `SignInPaths`). The wallet path is the only one for a
+    // passwordless account; scope reduction moves into the wallet there — the granted set is
+    // chosen in Obsign, not with the toggles above.
+    let paths = match wallet {
+        Some(_) => paths,
+        None => SignInPaths::PasswordFirst,
+    };
+    let has_danger = cards.iter().any(|c| c.level == Level::Danger);
+    match (paths, wallet) {
+        (SignInPaths::WalletOnly, Some(w)) => {
+            html.push_str(&render_wallet_path(w));
+            html.push_str(&render_consent_form(&hidden, None, None, false, false));
+        }
+        (SignInPaths::Choose, Some(w)) => {
+            html.push_str("    <p class=\"wants\">How do you sign in?</p>\n");
+            html.push_str("    <details class=\"path\"><summary>Approve with Obsign</summary>\n");
+            html.push_str(&render_wallet_path(w));
+            html.push_str("    </details>\n");
+            html.push_str("    <details class=\"path\"><summary>Use a password</summary>\n");
+            html.push_str(&render_consent_form(
+                &hidden, error, login_hint, true, has_danger,
+            ));
+            html.push_str("    </details>\n");
+        }
+        (_, w) => {
+            html.push_str("    <div class=\"section-label\">Sign in to approve</div>\n");
+            html.push_str(&render_consent_form(
+                &hidden, error, login_hint, true, has_danger,
+            ));
+            if let Some(w) = w {
+                html.push_str(
+                    "    <details class=\"path\"><summary>Approve with Obsign instead</summary>\n",
+                );
+                html.push_str(&render_wallet_path(w));
+                html.push_str("    </details>\n");
+            }
+        }
+    }
+
+    // Footer: which account host is serving this page.
+    html.push_str("    <div class=\"server-info\">");
+    html.push_str(ICON_LOCK);
+    html.push_str("<span>Your account host: ");
+    html.push_str(&html_escape(public_url));
+    html.push_str("</span></div>\n  </div>\n</body>\n</html>");
+    html
+}
+
+/// The consent `<form>`: the request's hidden fields, then either the password sign-in (with
+/// the danger acknowledgment when a card demands it) and Approve, or — on the wallet-only path —
+/// just Deny, since approval happens in Obsign.
+fn render_consent_form(
+    hidden: &[(&str, &str)],
+    error: Option<&str>,
+    login_hint: Option<&str>,
+    with_password: bool,
+    has_danger: bool,
+) -> String {
+    let mut html = String::new();
+    html.push_str(&format!(
+        "    <form method=\"POST\" action=\"/oauth/authorize\" id=\"{CONSENT_FORM_ID}\">\n"
+    ));
+    if let Some(msg) = error {
+        html.push_str("    <div class=\"error-banner\">");
+        html.push_str(ICON_ALERT);
+        html.push_str("<span>");
+        html.push_str(&html_escape(msg));
+        html.push_str("</span></div>\n");
+    }
+    for (name, value) in hidden {
         html.push_str(&format!(
             "      <input type=\"hidden\" name=\"{}\" value=\"{}\" />\n",
             name,
             html_escape(value)
         ));
     }
+    if !with_password {
+        html.push_str("      <div class=\"actions\">\n");
+        html.push_str("        <button type=\"submit\" name=\"action\" value=\"deny\" class=\"btn btn-deny\" formnovalidate>Deny</button>\n");
+        html.push_str("      </div>\n    </form>\n");
+        return html;
+    }
     // autocapitalize/autocorrect/spellcheck are all disabled: handles and DIDs are
     // case-sensitive, lowercase identifiers, so iOS's default first-letter capitalization
     // (and autocorrect) would silently mangle a typed identifier and break sign-in.
     html.push_str(&format!(
-        "      <input type=\"text\" name=\"identifier\" placeholder=\"alice.bsky.social or did:plc:…\" \
+        "      <input type=\"text\" name=\"identifier\" placeholder=\"yourname.bsky.social\" \
          autocomplete=\"username\" autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" \
          value=\"{}\" class=\"field mono\" />\n",
         html_escape(login_hint.unwrap_or(""))
@@ -265,71 +322,188 @@ pub(super) fn render_consent_page(
         "      <input type=\"password\" name=\"password\" placeholder=\"Password\" \
          autocomplete=\"current-password\" class=\"field\" />\n",
     );
+    if has_danger {
+        html.push_str(DANGER_ACK);
+    }
     html.push_str("      <div class=\"actions\">\n");
-    html.push_str("        <button type=\"submit\" name=\"action\" value=\"deny\" class=\"btn btn-deny\">Deny</button>\n");
+    // `formnovalidate`: denying never needs the danger acknowledgment.
+    html.push_str("        <button type=\"submit\" name=\"action\" value=\"deny\" class=\"btn btn-deny\" formnovalidate>Deny</button>\n");
     html.push_str("        <button type=\"submit\" name=\"action\" value=\"approve\" class=\"btn btn-approve\">");
     html.push_str(ICON_SEAL_SM);
     html.push_str("Approve</button>\n");
     html.push_str("      </div>\n    </form>\n");
-
-    // Footer: which PDS is serving this page.
-    html.push_str("    <div class=\"server-info\">");
-    html.push_str(ICON_LOCK);
-    html.push_str("<span>");
-    html.push_str(&html_escape(public_url));
-    html.push_str("</span></div>\n  </div>\n</body>\n</html>");
     html
 }
 
-// ── Permission grouping ─────────────────────────────────────────────────────────
-
-/// Render every non-`atproto` scope token as a checked-by-default checkbox, grouped under a
-/// resource-type heading. `atproto` is rendered separately by the caller — it's mandatory and
-/// never a checkbox.
+/// The line under the app's name that says where the app is from.
 ///
-/// A token with a `spaces` entry renders as a described row (space type name, who the spaces
-/// belong to, what it can write) instead of the bare token; a group holding a broad grant is
-/// preceded by a warning. The checkbox `value` is the raw token in both cases — only the label
-/// changes — so a token whose declaration didn't resolve still grants exactly what it says.
-fn render_permission_groups(scope: &str, spaces: &SpaceDisplayMap) -> String {
-    let mut groups: Vec<(&'static str, Vec<&str>)> = Vec::new();
-    for token in scope.split_whitespace() {
-        if token == "atproto" {
-            continue;
+/// `client_name` is the app's own claim and can say anything, so the line under it carries what
+/// the server verified: the host that served the client metadata. The full `client_id` is shown
+/// only when it is not the conventional `https://<host>/oauth-client-metadata.json`, because one
+/// host can serve several clients and only the path tells them apart. A loopback (`http:`) client
+/// is a native app on the user's own device and has no host worth naming.
+fn render_client_origin(client_id: &str) -> String {
+    let Ok(url) = url::Url::parse(client_id) else {
+        return format!(
+            "        <div class=\"client-id\">{}</div>\n",
+            html_escape(client_id)
+        );
+    };
+    match (url.scheme(), url.host_str()) {
+        ("http", _) => {
+            "        <div class=\"client-host\">An app on this device</div>\n".to_string()
         }
-        let label = custos_core::auth::oauth_scopes::resource_group_label(token);
-        match groups.iter_mut().find(|(l, _)| *l == label) {
-            Some((_, tokens)) => tokens.push(token),
-            None => groups.push((label, vec![token])),
-        }
-    }
-
-    let mut html = String::new();
-    for (label, tokens) in groups {
-        html.push_str("    <div class=\"section-label\">");
-        html.push_str(&html_escape(label));
-        html.push_str("</div>\n");
-        if tokens
-            .iter()
-            .any(|t| spaces.get(*t).is_some_and(|d| d.broad))
-        {
-            html.push_str(&render_broad_space_warning());
-        }
-        html.push_str("    <div class=\"permission-group\">\n");
-        for token in tokens {
-            match spaces.get(token) {
-                Some(display) => html.push_str(&render_space_row(token, display)),
-                None => {
-                    let escaped = html_escape(token);
-                    html.push_str(&format!(
-                        "      <label class=\"permission-row\"><input type=\"checkbox\" name=\"granted_scope\" value=\"{escaped}\" checked /> <span class=\"mono\">{escaped}</span></label>\n"
-                    ));
-                }
+        ("https", Some(host)) => {
+            let mut out = format!(
+                "        <div class=\"client-host\">from <strong>{}</strong></div>\n",
+                html_escape(host)
+            );
+            let conventional = url.path() == "/oauth-client-metadata.json"
+                && url.port().is_none()
+                && url.query().is_none();
+            if !conventional {
+                out.push_str(&format!(
+                    "        <div class=\"client-id\">{}</div>\n",
+                    html_escape(client_id)
+                ));
             }
+            out
         }
-        html.push_str("    </div>\n");
+        _ => format!(
+            "        <div class=\"client-id\">{}</div>\n",
+            html_escape(client_id)
+        ),
     }
+}
+
+// ── Sign-in paths ──────────────────────────────────────────────────────────────
+
+/// Which ways to approve the page offers, decided by the account the request names.
+///
+/// The account is known from the client's `login_hint` when it sends one. A passwordless
+/// account can only approve in Obsign, so it sees nothing else; a password account sees the
+/// password form with Obsign one tap away; an unknown or unnamed account is asked which it uses.
+/// Account existence is already public on atproto (a DID document names its host), so tailoring
+/// the page to the hinted account reveals nothing new.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SignInPaths {
+    Choose,
+    WalletOnly,
+    PasswordFirst,
+}
+
+// ── Permission cards ────────────────────────────────────────────────────────────
+
+/// The consent form's id: the permission toggles and the danger acknowledgment sit outside the
+/// `<form>` element (above the wallet block) and join it by `form="…"`.
+const CONSENT_FORM_ID: &str = "consent-form";
+
+/// The acknowledgment a `Danger` card demands before Approve, as the reference requires.
+/// `required` blocks Approve without it (Deny carries `formnovalidate`), and the script drops
+/// the requirement once every danger card is unchecked, since nothing dangerous is left to grant.
+const DANGER_ACK: &str = r#"      <label class="ack"><input type="checkbox" id="danger-ack" name="acknowledge" value="danger" required /> <span>I understand the warnings above and trust this app with them.</span></label>
+    <script>
+      (function () {
+        var ack = document.getElementById('danger-ack');
+        var boxes = document.querySelectorAll('input[data-danger]');
+        function sync() {
+          var any = false;
+          boxes.forEach(function (b) { if (b.checked) any = true; });
+          ack.required = any;
+        }
+        boxes.forEach(function (b) { b.addEventListener('change', sync); });
+      })();
+    </script>
+"#;
+
+/// Render the capability cards: an icon, a title, one sentence, a warning in words for a
+/// risky grant, and a native `<details>` holding what the card covers and its exact tokens.
+///
+/// Each card has one toggle, checked by default, whose value is every token the card stands
+/// for, space-joined; the authorize handler splits it back into tokens and grants only those
+/// that were requested.
+fn render_cards(cards: &[ConsentCard]) -> String {
+    let mut html = String::new();
+    if cards.is_empty() {
+        html.push_str("    <p class=\"wants\">This app wants to confirm who you are. It asks for no other access.</p>\n");
+        return html;
+    }
+    html.push_str("    <p class=\"wants\" id=\"wants-label\">This app wants to:</p>\n");
+    html.push_str("    <ul class=\"cards\" aria-labelledby=\"wants-label\">\n");
+    for card in cards {
+        let level_class = match card.level {
+            Level::Danger => " pc--danger",
+            Level::Caution => " pc--caution",
+            Level::Default => "",
+        };
+        let title = html_escape(&card.title);
+        html.push_str(&format!(
+            "      <li class=\"pc{level_class}\">\n        <label class=\"pc-row\">"
+        ));
+        html.push_str(&format!(
+            "<span class=\"pc-ic\" aria-hidden=\"true\">{}</span>",
+            card_icon(card.icon)
+        ));
+        html.push_str(&format!(
+            "<span class=\"pc-b\"><span class=\"pc-t\">{title}</span>"
+        ));
+        if !card.description.is_empty() {
+            html.push_str(&format!(
+                "<span class=\"pc-d\">{}</span>",
+                html_escape(&card.description)
+            ));
+        }
+        if let Some(warning) = &card.warning {
+            html.push_str(&format!(
+                "<span class=\"pc-w\"><span class=\"warn-icon\" aria-hidden=\"true\">{ICON_ALERT}</span><span><strong>Warning:</strong> {}</span></span>",
+                html_escape(warning)
+            ));
+        }
+        html.push_str("</span>");
+        html.push_str(&format!(
+            "<input type=\"checkbox\" name=\"granted_scope\" value=\"{}\" form=\"{CONSENT_FORM_ID}\" checked{} />",
+            html_escape(&card.grant_values.join(" ")),
+            if card.level == Level::Danger { " data-danger" } else { "" }
+        ));
+        html.push_str("</label>\n");
+        html.push_str("        <details class=\"pc-more\"><summary>What this includes</summary>\n");
+        if !card.details.is_empty() {
+            html.push_str("          <ul class=\"pc-lines\">");
+            for line in &card.details {
+                html.push_str(&format!("<li>{}</li>", html_escape(line)));
+            }
+            html.push_str("</ul>\n");
+        }
+        html.push_str("          <p class=\"pc-tok-label\">Exact permissions</p>\n");
+        for token in &card.tokens {
+            html.push_str(&format!(
+                "          <code class=\"pc-tok\">{}</code>\n",
+                html_escape(token)
+            ));
+        }
+        html.push_str("        </details>\n      </li>\n");
+    }
+    html.push_str("    </ul>\n");
+    html.push_str("    <p class=\"scope-note\">Uncheck anything you don't want to allow. The app may not work fully without it.</p>\n");
     html
+}
+
+/// The glyph for a card. Lucide-style strokes, sized like the page's other inline icons.
+fn card_icon(icon: CardIcon) -> &'static str {
+    match icon {
+        CardIcon::PermissionSet => ICON_PACKAGE,
+        CardIcon::Bluesky => ICON_BUTTERFLY,
+        CardIcon::Chat => ICON_CHAT,
+        CardIcon::AppData => ICON_BOOK,
+        CardIcon::Service => ICON_PLUG,
+        CardIcon::Upload => ICON_UPLOAD,
+        CardIcon::Space => ICON_DOOR,
+        CardIcon::Account => ICON_USER,
+        CardIcon::Email => ICON_MAIL,
+        CardIcon::Identity => ICON_ID,
+        CardIcon::FullAccess => ICON_KEY,
+        CardIcon::Other => ICON_DOT,
+    }
 }
 
 /// What a user must know before approving a connector (ADR-0042): the access is a bearer token,
@@ -342,73 +516,10 @@ fn render_connector_notice(connector: &str) -> String {
         .unwrap_or_else(|| connector.to_string());
     format!(
         "    <div class=\"warn-banner\"><span class=\"warn-icon\" aria-hidden=\"true\">{ICON_ALERT}</span>\
-<span><strong>This app connects through {host}.</strong> Its access is not tied to a device key, \
-so anyone who obtains its token can use it until it expires. It cannot change your handle, \
+<span><strong>This app connects through {host}.</strong> Its access isn't tied to your device, \
+so anyone who gets hold of it can use it until it expires. It cannot change your handle, \
 your keys or your account settings.</span></div>\n",
         host = html_escape(&host)
-    )
-}
-
-/// The prominent warning a grant wildcarding both `spaceType` and `authority` demands: it covers
-/// every kind of space under anyone, including ones the user has not joined yet.
-///
-/// Carried by words and an icon, not by the colour of the box — the same rule the wallet's
-/// urgency states follow, so the meaning survives for a user who can't distinguish the surface.
-fn render_broad_space_warning() -> String {
-    format!(
-        "    <div class=\"warn-banner\"><span class=\"warn-icon\" aria-hidden=\"true\">{ICON_ALERT}</span>\
-<span><strong>Warning: this is a very broad request.</strong> It covers every kind of space, \
-under any authority — including spaces you join later. Grant it only to an app you would trust \
-with all of them.</span></div>\n"
-    )
-}
-
-/// One `space:` row: the space type's declared name, a plain-language line for whose spaces it
-/// covers and what it can write there, and the raw token underneath.
-///
-/// The token stays visible on purpose. The friendly name is resolved from a declaration the
-/// requesting app's own authority publishes, so it is the app's claim about itself; the token is
-/// what the server will enforce, and a consent screen that shows only the claim hides the part
-/// that is actually binding.
-fn render_space_row(token: &str, display: &SpaceDisplay) -> String {
-    let mut detail: Vec<String> = Vec::new();
-
-    // The unverified state is said in words, and the DID is on the row in both states: a
-    // handle is a claim the user should be able to check against the identifier it stands for.
-    detail.push(match (&display.authority, display.any_authority) {
-        (_, true) => "In spaces under any authority".to_string(),
-        (Some(AuthorityDisplay::Verified { handle, did }), _) => {
-            format!("In spaces under {handle} ({did})")
-        }
-        (Some(AuthorityDisplay::Unverified { did }), _) => {
-            format!("In spaces under an unverified authority ({did}, no verified handle)")
-        }
-        (None, _) => "In your own spaces".to_string(),
-    });
-
-    if !display.collections.is_empty() {
-        detail.push(if display.collections.iter().any(|c| c == "*") {
-            "Can write any collection".to_string()
-        } else {
-            format!("Can write {}", display.collections.join(", "))
-        });
-    }
-
-    if !display.manage.is_empty() {
-        // Listed separately from the write verbs because `manage` acts on the spaces themselves,
-        // not on records in them — collapsing the two would read as one capability.
-        detail.push(format!("Can manage spaces: {}", display.manage.join(", ")));
-    }
-
-    format!(
-        "      <label class=\"permission-row permission-row--described\">\
-<input type=\"checkbox\" name=\"granted_scope\" value=\"{token}\" checked />\
-<span class=\"perm-body\"><span class=\"perm-title\">{title}</span>\
-<span class=\"perm-detail\">{detail}</span>\
-<span class=\"mono perm-token\">{token}</span></span></label>\n",
-        token = html_escape(token),
-        title = html_escape(&display.type_label),
-        detail = html_escape(&detail.join(" · ")),
     )
 }
 
@@ -653,27 +764,43 @@ const CONSENT_CSS: &str = r#"
       display: flex; align-items: center; justify-content: center;
       font-family: var(--serif); font-size: 19px;
     }
-    .client-name { font-size: 15px; font-weight: 600; color: var(--ink); }
-    .client-id { font-family: var(--mono); font-size: 12px; color: var(--muted); word-break: break-all; margin-top: 1px; }
-    .scopes { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 6px; }
-    .scope-tag {
-      font-family: var(--mono); font-size: 12.5px; color: var(--ink-soft);
-      background: var(--sunk); border: 1px solid var(--line); border-radius: 7px; padding: 4px 9px;
+    .app-text { min-width: 0; }
+    .client-name {
+      font-size: 15px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere;
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
     }
-    .scope-note { font-size: 13px; color: var(--muted); line-height: 1.45; }
-    .permission-group { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
-    .permission-row {
-      display: flex; align-items: center; gap: 9px;
-      background: var(--parchment); border: 1px solid var(--line); border-radius: 9px;
-      padding: 9px 11px; cursor: pointer;
+    .client-host { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; margin-top: 1px; }
+    .client-host strong { color: var(--ink); font-weight: 600; }
+    .client-id { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; margin-top: 1px; }
+    .scope-note { font-size: 13px; color: var(--muted); line-height: 1.45; margin: 4px 0 16px; }
+    .wants { font-size: 14px; font-weight: 600; color: var(--ink); margin: 16px 0 8px; }
+    .cards { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .pc { background: var(--parchment); border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; }
+    .pc--caution, .pc--danger { border-color: var(--crit); }
+    .pc--danger { border-width: 2px; }
+    .pc-row { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+    .pc-ic {
+      width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--sunk); color: var(--ink-soft);
     }
-    .permission-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--aubergine); flex-shrink: 0; }
-    .permission-row .mono { font-family: var(--mono); font-size: 12.5px; color: var(--ink-soft); word-break: break-all; }
-    .permission-row--described { align-items: flex-start; }
-    .perm-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-    .perm-title { font-size: 14px; font-weight: 600; color: var(--ink); }
-    .perm-detail { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
-    .perm-token { font-family: var(--mono); font-size: 11.5px; color: var(--ink-soft); word-break: break-all; }
+    .pc--danger .pc-ic { background: var(--crit-surface); color: var(--crit); }
+    .pc-b { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+    .pc-t { font-size: 14px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+    .pc-d { font-size: 13px; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+    .pc-w { display: flex; gap: 6px; align-items: flex-start; font-size: 12.5px; line-height: 1.4; color: var(--crit); margin-top: 3px; }
+    .pc-row input[type="checkbox"] { width: 18px; height: 18px; margin-top: 6px; accent-color: var(--aubergine); flex-shrink: 0; }
+    .pc-more { margin: 6px 0 0 40px; }
+    .pc-more summary { font-size: 12.5px; color: var(--aubergine); cursor: pointer; }
+    .pc-lines { margin: 6px 0 0; padding-left: 16px; font-size: 12.5px; color: var(--ink-soft); line-height: 1.45; overflow-wrap: anywhere; }
+    .pc-tok-label { font-size: 11.5px; font-weight: 600; color: var(--muted); margin: 8px 0 2px; }
+    .pc-tok { display: block; font-family: var(--mono); font-size: 11.5px; color: var(--ink-soft); overflow-wrap: anywhere; margin-top: 2px; }
+    .path { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+    .path > summary { font-size: 15px; font-weight: 600; color: var(--ink); cursor: pointer; min-height: 24px; }
+    .path[open] > summary { margin-bottom: 12px; }
+    form + .path { margin-top: 12px; }
+    .ack { display: flex; gap: 9px; align-items: flex-start; font-size: 13.5px; line-height: 1.4; color: var(--ink); margin: 4px 0 12px; cursor: pointer; }
+    .ack input { width: 18px; height: 18px; margin-top: 1px; accent-color: var(--aubergine); flex-shrink: 0; }
     .warn-banner {
       display: flex; align-items: flex-start; gap: 8px;
       background: var(--crit-surface); color: var(--crit);
@@ -816,10 +943,25 @@ const ICON_LOCK: &str = r#"<svg width="13" height="13" viewBox="0 0 24 24" fill=
 const ICON_ALERT: &str = r#"<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.86 2h8.28L22 7.86v8.28L16.14 22H7.86L2 16.14V7.86z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>"#;
 const ICON_ALARM: &str = r#"<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.86 2h8.28L22 7.86v8.28L16.14 22H7.86L2 16.14V7.86z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>"#;
 
+// Card glyphs: 24-unit Lucide-style strokes, drawn at 16px.
+const ICON_PACKAGE: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/></svg>"#;
+const ICON_BUTTERFLY: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 11C10 7 6 4 3 4c0 4 1 8 5 8-3 1-4 4-2 6s5-1 6-5c1 4 4 7 6 5s1-5-2-6c4 0 5-4 5-8-3 0-7 3-9 7z"/></svg>"#;
+const ICON_CHAT: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>"#;
+const ICON_BOOK: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>"#;
+const ICON_PLUG: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg>"#;
+const ICON_UPLOAD: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>"#;
+const ICON_DOOR: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h20"/><path d="M13 20V3.5a.5.5 0 0 0-.6-.5L6 4.5V20"/><path d="M10 12h.01"/></svg>"#;
+const ICON_USER: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>"#;
+const ICON_MAIL: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>"#;
+const ICON_ID: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="12" r="2"/><path d="M13 10h5"/><path d="M13 14h3"/></svg>"#;
+const ICON_KEY: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>"#;
+const ICON_DOT: &str = r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/></svg>"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::response::IntoResponse;
+    use custos_core::scope_display::{AuthorityDisplay, SpaceDisplay};
 
     /// `error_redirect` must emit the RFC 9207 `iss` parameter (the AS metadata advertises
     /// `authorization_response_iss_parameter_supported: true`), alongside the error, its
@@ -949,9 +1091,46 @@ mod tests {
             None,
             None,
             None,
+            SignInPaths::Choose,
             spaces,
+            &[],
             None,
         )
+    }
+
+    /// The verified host leads the line under the app's name; the full client id appears only
+    /// when its path is what tells two clients on one host apart.
+    #[test]
+    fn client_origin_names_the_host_and_hides_a_conventional_client_id() {
+        let conventional = render_client_origin("https://plyr.fm/oauth-client-metadata.json");
+        assert!(conventional.contains("from <strong>plyr.fm</strong>"));
+        assert!(!conventional.contains("class=\"client-id\""));
+
+        let custom = render_client_origin("https://app.example.com/clients/a.json");
+        assert!(custom.contains("from <strong>app.example.com</strong>"));
+        assert!(custom.contains("https://app.example.com/clients/a.json"));
+
+        let loopback =
+            render_client_origin("http://localhost?redirect_uri=http%3A%2F%2F127.0.0.1%2Fcb");
+        assert!(loopback.contains("An app on this device"));
+        assert!(!loopback.contains("redirect_uri"));
+    }
+
+    /// A multi-collection grant (what a permission set expands to) lands on the card for what it
+    /// touches.
+    #[test]
+    fn a_query_form_repo_token_groups_under_repository_writes() {
+        let html = consent_html(
+            "atproto repo?collection=app.bsky.feed.like&collection=app.bsky.feed.post",
+            &SpaceDisplayMap::default(),
+        );
+        assert!(
+            html.contains("<span class=\"pc-t\">Bluesky</span>"),
+            "{html}"
+        );
+        assert!(html.contains(
+            "value=\"repo?collection=app.bsky.feed.like&amp;collection=app.bsky.feed.post\""
+        ));
     }
 
     /// A connector request carries the unbound-access notice naming the connector's host; no
@@ -975,14 +1154,16 @@ mod tests {
                 None,
                 None,
                 None,
+                SignInPaths::Choose,
                 &SpaceDisplayMap::default(),
+                &[],
                 None,
             )
         };
         let html = render(Some("https://mcp.example.com/mcp"));
         assert!(html.contains("This app connects through mcp.example.com."));
-        assert!(html.contains("not tied to a device key"));
-        assert!(!render(None).contains("not tied to a device key"));
+        assert!(html.contains("isn't tied to your device"));
+        assert!(!render(None).contains("isn't tied to your device"));
     }
 
     /// The declaration's name replaces the raw NSID as the row's title, and the resolved
@@ -1011,11 +1192,11 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains(&format!("value=\"{token}\" checked")),
+            html.contains(&format!("value=\"{token}\"")),
             "the checkbox must still carry the raw token: {html}"
         );
         assert!(
-            html.contains("perm-token\">space:com.atmoboards.forum<"),
+            html.contains("pc-tok\">space:com.atmoboards.forum<"),
             "the raw token must stay visible on the row: {html}"
         );
     }
@@ -1037,7 +1218,7 @@ mod tests {
         )]);
 
         assert!(consent_html(&format!("atproto {token}"), &spaces)
-            .contains("In spaces under atmoboards.com (did:plc:abc123)"),);
+            .contains("In spaces run by atmoboards.com (did:plc:abc123)"),);
     }
 
     /// An authority with no verified handle says so in words and shows its DID.
@@ -1058,8 +1239,7 @@ mod tests {
         let html = consent_html(&format!("atproto {token}"), &spaces);
         assert!(
             html.contains(
-                "perm-detail\">In spaces under an unverified authority \
-(did:plc:abc123, no verified handle)"
+                "pc-d\">In spaces run by an account we couldn&#39;t confirm (did:plc:abc123)"
             ),
             "{html}"
         );
@@ -1082,10 +1262,10 @@ mod tests {
 
         let html = consent_html(&format!("atproto {token}"), &spaces);
         // Anchored to the rendered element: the bare class name also appears in the stylesheet,
-        // so `contains("warn-banner")` would pass whether or not the banner rendered.
-        assert!(html.contains("<div class=\"warn-banner\">"), "{html}");
+        // so `contains("pc--danger")` would pass whether or not the card rendered as one.
+        assert!(html.contains("<li class=\"pc pc--danger\">"), "{html}");
         assert!(
-            html.contains("very broad request"),
+            html.contains("Covers every kind of space"),
             "the warning must say so in words, not by colour alone: {html}"
         );
     }
@@ -1105,8 +1285,8 @@ mod tests {
         )]);
 
         let html = consent_html(&format!("atproto {token}"), &spaces);
-        assert!(!html.contains("<div class=\"warn-banner\">"), "{html}");
-        assert!(html.contains("In spaces under any authority"), "{html}");
+        assert!(!html.contains("<li class=\"pc pc--danger\">"), "{html}");
+        assert!(html.contains("In spaces run by anyone"), "{html}");
     }
 
     /// With nothing resolved — the password-error re-render — the row falls back to the raw
@@ -1118,7 +1298,7 @@ mod tests {
             &SpaceDisplayMap::new(),
         );
         assert!(
-            html.contains("value=\"space:com.atmoboards.forum\" checked"),
+            html.contains("value=\"space:com.atmoboards.forum\""),
             "{html}"
         );
     }
@@ -1144,7 +1324,9 @@ mod tests {
             None,
             None,
             None,
+            SignInPaths::Choose,
             &SpaceDisplayMap::new(),
+            &[],
             None,
         );
         assert!(
@@ -1153,12 +1335,14 @@ mod tests {
         );
     }
 
-    /// Every `granted_scope` checkbox must be a member of the consent <form> —
-    /// controls outside the form element are silently omitted from the POST, which
-    /// would strip every non-`atproto` grant the user approved (the consent
-    /// reduction filter only grants tokens echoed back in `granted_scope`).
+    /// Every `granted_scope` toggle must be a member of the consent <form> — controls outside
+    /// it are silently omitted from the POST, which would strip every non-`atproto` grant the
+    /// user approved (the consent reduction filter only grants tokens echoed back in
+    /// `granted_scope`). The toggles sit above the wallet block, outside the `<form>` element,
+    /// so each must name the form; and a danger card must make Approve wait for the
+    /// acknowledgment while Deny never does.
     #[test]
-    fn granted_scope_checkboxes_are_inside_the_consent_form() {
+    fn granted_scope_toggles_belong_to_the_consent_form() {
         let html = render_consent_page(
             "Test App",
             "https://app.example.com/client-metadata.json",
@@ -1175,25 +1359,44 @@ mod tests {
             None,
             None,
             None,
+            SignInPaths::Choose,
             &SpaceDisplayMap::new(),
+            &[],
             None,
         );
 
-        let form_open = html.find("<form").expect("consent form present");
-        let form_close = html.find("</form>").expect("consent form closed");
-        let mut checkbox_count = 0;
-        for (idx, _) in html.match_indices("name=\"granted_scope\"") {
-            checkbox_count += 1;
+        assert!(html.contains(&format!(
+            "<form method=\"POST\" action=\"/oauth/authorize\" id=\"{CONSENT_FORM_ID}\">"
+        )));
+        let toggles: Vec<usize> = html
+            .match_indices("name=\"granted_scope\"")
+            .map(|(i, _)| i)
+            .collect();
+        assert!(toggles.len() >= 2, "expected a toggle per card: {html}");
+        for idx in toggles {
+            let tag_end = idx + html[idx..].find("/>").expect("toggle tag closes");
             assert!(
-                idx > form_open && idx < form_close,
-                "granted_scope input at byte {idx} is outside the <form> \
-                 ({form_open}..{form_close}) and would not be submitted"
+                html[idx..tag_end].contains(&format!("form=\"{CONSENT_FORM_ID}\"")),
+                "granted_scope toggle at byte {idx} names no form and would not be submitted"
             );
         }
-        assert!(
-            checkbox_count >= 2,
-            "expected a checkbox per non-atproto scope token, found {checkbox_count}"
+        let form_open = html.find("<form").expect("consent form present");
+        let form_close = html.find("</form>").expect("consent form closed");
+        let ack = html
+            .find("id=\"danger-ack\"")
+            .expect("full access demands the acknowledgment");
+        assert!(ack > form_open && ack < form_close);
+        assert!(html.contains("value=\"deny\" class=\"btn btn-deny\" formnovalidate"));
+    }
+
+    /// A request with no danger card asks for no acknowledgment.
+    #[test]
+    fn an_ordinary_request_asks_for_no_acknowledgment() {
+        let html = consent_html(
+            "atproto repo:app.bsky.feed.post",
+            &SpaceDisplayMap::default(),
         );
+        assert!(!html.contains("id=\"danger-ack\""));
     }
 
     /// The identifier field must disable iOS auto-capitalization/autocorrect/spellcheck —
@@ -1217,7 +1420,9 @@ mod tests {
             None,
             None,
             None,
+            SignInPaths::Choose,
             &SpaceDisplayMap::new(),
+            &[],
             None,
         );
 
@@ -1268,7 +1473,9 @@ mod tests {
             None,
             None,
             Some(&wallet),
+            SignInPaths::Choose,
             &SpaceDisplayMap::new(),
+            &[],
             None,
         );
         // Scan QR present as a self-contained inline SVG.
@@ -1316,7 +1523,9 @@ mod tests {
             None,
             None,
             Some(&wallet),
+            SignInPaths::Choose,
             &SpaceDisplayMap::new(),
+            &[],
             None,
         );
         assert!(
