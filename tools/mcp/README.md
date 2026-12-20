@@ -79,8 +79,10 @@ hosting matrix). For the hosted, sovereign-child sibling, see
 
 ## Setup
 
-Requires Node ≥ 22.21 (matches `tools/interop`; the runtime runs TypeScript natively — there
-is no build step).
+Requires Node ≥ 22.21. The server is packaged for npm as
+[`@ezpds/custos-mcp`](https://www.npmjs.com/package/@ezpds/custos-mcp) (see "Publishing"); once
+published, an MCP client starts it with `npx -y @ezpds/custos-mcp` and nothing to clone. From a checkout, the runtime
+runs the TypeScript sources directly:
 
 ```sh
 cd tools/mcp && pnpm install    # or: just mcp-setup
@@ -92,9 +94,9 @@ exits nonzero with the server's `service_auth_not_enabled` error — it will not
 
 ## MCP client configuration
 
-The launcher is `tools/mcp/bin/custos-mcp` (a wrapper that wires Node's fetch to any
-configured egress proxy, then execs the stdio server). Configuration is environment
-variables only:
+Launch it as `npx -y @ezpds/custos-mcp`, or from a checkout as `tools/mcp/bin/custos-mcp`. Both
+run `src/launch.ts`, which wires Node's fetch to any configured egress proxy before starting
+the stdio server. Configuration is environment variables only:
 
 | Variable | Required | Meaning |
 |---|---|---|
@@ -110,7 +112,7 @@ variables only:
 
 ```sh
 claude mcp add custos --env CUSTOS_PDS_URL=https://your-pds.example.com \
-  --env CUSTOS_MCP_EMAIL=you@example.com -- /path/to/ezpds/tools/mcp/bin/custos-mcp
+  --env CUSTOS_MCP_EMAIL=you@example.com -- npx -y @ezpds/custos-mcp
 ```
 
 **Claude Desktop** (`claude_desktop_config.json`):
@@ -119,7 +121,8 @@ claude mcp add custos --env CUSTOS_PDS_URL=https://your-pds.example.com \
 {
   "mcpServers": {
     "custos": {
-      "command": "/path/to/ezpds/tools/mcp/bin/custos-mcp",
+      "command": "npx",
+      "args": ["-y", "@ezpds/custos-mcp"],
       "env": {
         "CUSTOS_PDS_URL": "https://your-pds.example.com",
         "CUSTOS_MCP_EMAIL": "you@example.com"
@@ -207,3 +210,20 @@ It runs in CI as part of `.github/workflows/ci.yml`'s PDS gate, which points
 rather than building a second one. The path-filtered `.github/workflows/mcp-check.yml`
 lane is a separate, faster, secret-free check (type-checking plus the MCP sidecar's
 hermetic suite) that runs only on `tools/mcp/**`/`tools/mcp-sidecar/**` changes.
+
+## Publishing
+
+The npm package is one bundled JavaScript file: Node will not strip types from a file under
+`node_modules`, and the bundle inlines the HTTP layer shared with `tools/interop`, which npm
+cannot resolve. `scripts/build.mjs` writes it, with a generated manifest listing only the
+registry dependencies the bundle imports, to `dist/package/`. The repo's own `package.json`
+stays private.
+
+```sh
+just mcp-package-test           # build, pack, install the tarball, run the conformance suite on it
+npm publish tools/mcp/dist/package
+```
+
+Bump `version` in `package.json` first. The first publish needs the `ezpds` org to exist on
+npm and an account with publish rights to it. CI's `mcp-check.yml` packs the package and starts
+it from an installed tarball on every change to `tools/mcp/`.

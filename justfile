@@ -270,6 +270,25 @@ mcp-test:
     cargo build -p pds
     cd tools/mcp && pnpm test
 
+# Build the publishable @ezpds/custos-mcp (one bundled file, tools/mcp/scripts/build.mjs) into
+# tools/mcp/dist/package and pack it to tools/mcp/dist/. Publish with
+# `npm publish tools/mcp/dist/package` (see tools/mcp/README.md → "Publishing").
+mcp-package:
+    cd tools/mcp && pnpm build
+    cd tools/mcp/dist/package && npm pack --pack-destination ..
+
+# The stdio conformance suite against the packed package installed from its tarball, so the
+# artifact npm users get is what is tested rather than the checkout.
+mcp-package-test: mcp-package
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -p pds
+    root="{{justfile_directory()}}"
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    (cd "$tmp" && npm init -y >/dev/null && npm install --no-audit --no-fund "$root"/tools/mcp/dist/*.tgz >/dev/null)
+    cd tools/mcp && CUSTOS_MCP_TEST_SERVER_BIN="$tmp/node_modules/.bin/custos-mcp" pnpm test
+
 # Install dependencies for the credential-forwarding MCP sidecar (tools/mcp-sidecar)
 # — one-time setup. The sidecar single-sources the tool surface from tools/mcp, so
 # run `just mcp-setup` too (it provides tools.ts's transitive deps at runtime).

@@ -22,7 +22,10 @@ import {
 } from './harness.ts';
 
 const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const serverBin = path.join(packageDir, 'bin', 'custos-mcp');
+// CUSTOS_MCP_TEST_SERVER_BIN runs the suite against another build of the server, such as the
+// bin of an installed npm tarball, so the published artifact is tested rather than the checkout.
+const serverBin =
+  process.env.CUSTOS_MCP_TEST_SERVER_BIN ?? path.join(packageDir, 'bin', 'custos-mcp');
 
 let tmp: string;
 let plc: Awaited<ReturnType<typeof startMockPlc>>;

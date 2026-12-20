@@ -46,6 +46,7 @@ Each `just` gate's script carries its rationale in its header; read it before ch
 
 **Node suites and tools** (need node/pnpm; each has a `*-setup` recipe and a README)
 - `just mcp-test` / `just mcp-sidecar-test` / `just oauth-conformance-test` - MCP and OAuth conformance suites against a hermetic local PDS. The MCP stdio and OAuth suites also run in CI's PDS lane
+- `just mcp-package` / `just mcp-package-test` - Build and pack the npm package `@ezpds/custos-mcp` (one bundled file, `tools/mcp/scripts/build.mjs`); `-test` runs the conformance suite against the installed tarball
 - `just harness-pds` - Hermetic local PDS for the mobile apps' browser-harness proxy mode (needs `cargo build -p pds`)
 - `just docs-screenshots` / `-check` - Regenerate the docs sites' app screenshots from the browser harnesses (`tools/screenshots/`). The `-check` is not in `just ci`: font rendering differs across runners
 - `just interop <args>` - Interop CLI against a live deployment (`tools/interop/`)
