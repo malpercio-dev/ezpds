@@ -14,6 +14,8 @@
   import { parseConsentQr } from '$lib/consent-qr';
   import { authenticateBiometric } from '$lib/biometric';
   import { describeScope } from '$lib/agent-scopes';
+  import { allCards, grantedScopeFromCards, needsDangerAck } from '$lib/consent-cards';
+  import ConsentCardIcon from './ConsentCardIcon.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import TextField from '$lib/components/ui/TextField.svelte';
   import Spinner from '$lib/components/ui/Spinner.svelte';
@@ -25,8 +27,10 @@
   // `parseConsentQr`), typed code (the guaranteed no-camera / accessibility fallback), and
   // the push's `initialRequestId` — converge on one review fetched from the server's record
   // by `request_id`, so no entry path ever drives a decision on its own. The review shows
-  // client/origin/IP with per-scope checkboxes (scope reduction happens in the wallet) and
-  // states "Sign in to {client} at {origin} as @{handle}"; then number matching when
+  // client/origin/IP and the server's capability cards, the same ones the sign-in page shows,
+  // each with its own checkbox (scope reduction happens in the wallet; an older server sends no
+  // cards and gets the per-token list), and a danger acknowledgment while a danger card stays
+  // checked. It states "Sign in to {client} at {origin} as @{handle}"; then number matching when
   // `matchRequired`, then the biometric gate, then the device-key-signed approve/deny
   // (see `approve`/`deny` below for the ordering).
   let {
@@ -55,8 +59,12 @@
   let code = $state('');
   let codeError = $state<string | undefined>(undefined);
   let preview = $state<ConsentPreview | null>(null);
-  /** Non-`atproto` scope tokens the user has left checked (scope reduction lives here). */
+  /** Non-`atproto` scope tokens the user has left checked (the per-token list for older servers). */
   let checked = $state<Set<string>>(new Set());
+  /** Indexes of the cards the user has left checked (scope reduction lives here). */
+  let checkedCards = $state<Set<number>>(new Set());
+  /** The acknowledgment a checked danger card needs before Approve. */
+  let dangerAck = $state(false);
   let ceremonyError = $state<{ title: string; body: string } | null>(null);
   /** The two-digit number typed from the sign-in page (push-delivered prompts only). */
   let matchNumber = $state('');
@@ -77,6 +85,8 @@
   const asWho = $derived(handle ? `@${handle}` : did);
   const clientLabel = $derived(preview?.clientName ?? preview?.clientId ?? 'an app');
   const originLabel = $derived(preview ? originOf(preview) : '');
+  const cards = $derived(preview?.cards ?? []);
+  const ackNeeded = $derived(needsDangerAck(cards, checkedCards));
   /** Non-`atproto` requested tokens, each with a plain-language description, for the checkboxes. */
   let optionalScopes = $derived(
     preview
@@ -139,6 +149,7 @@
   /** The verbatim granted-scope string the wallet signs: `atproto` (always) + every checked token. */
   function grantedScopeString(): string {
     if (!preview) return 'atproto';
+    if (preview.cards.length > 0) return grantedScopeFromCards(preview, checkedCards);
     return preview.requestedScope
       .filter((t) => t === 'atproto' || checked.has(t))
       .join(' ');
@@ -151,10 +162,21 @@
     checked = next;
   }
 
+  function toggleCard(index: number) {
+    const next = new Set(checkedCards);
+    if (next.has(index)) next.delete(index);
+    else next.add(index);
+    checkedCards = next;
+  }
+
   /** Accept a fetched preview: default scope reduction to "grant everything requested", then review. */
   function applyPreview(p: ConsentPreview) {
+    // A server that predates the cards omits the field over a mocked or proxied seam.
+    p = { ...p, cards: p.cards ?? [] };
     preview = p;
     checked = new Set(p.requestedScope.filter((t) => t !== 'atproto'));
+    checkedCards = allCards(p.cards);
+    dangerAck = false;
     matchNumber = '';
     matchError = undefined;
     phase = 'review';
@@ -304,6 +326,7 @@
       matchError = 'Enter the two-digit number shown on the sign-in screen.';
       return;
     }
+    if (ackNeeded && !dangerAck) return;
     ceremonyError = null;
     matchError = undefined;
     phase = 'approving';
@@ -440,38 +463,91 @@
           </dl>
         </div>
 
-        <p class="section-label" id="grant-list-label">Choose what this app may do</p>
-        <ul class="grants u-list-reset" aria-labelledby="grant-list-label">
-          <li class="grant grant--base">
-            <span class="grant-ic" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>
-            </span>
-            <span class="grant-body">
-              <span class="grant-t">Basic access to your account (always granted)</span>
-              <code class="grant-token">atproto</code>
-            </span>
-          </li>
-          {#each optionalScopes as scope (scope.token)}
-            <li class="grant" class:grant--elevated={scope.elevated}>
-              <label class="grant-check">
-                <input
-                  type="checkbox"
-                  checked={checked.has(scope.token)}
-                  onchange={() => toggle(scope.token)}
-                  disabled={phase !== 'review'}
-                />
-                <span class="grant-body">
-                  <span class="grant-t">{scope.summary}{#if scope.elevated} <em class="grant-warn">(elevated access)</em>{/if}</span>
-                  <code class="grant-token">{scope.token}</code>
-                </span>
-              </label>
+        {#if cards.length > 0}
+          <p class="section-label" id="grant-list-label">This app wants to</p>
+          <ul class="cards u-list-reset" aria-labelledby="grant-list-label">
+            {#each cards as card, i (i)}
+              <li
+                class="pc"
+                class:pc--danger={card.level === 'danger'}
+                class:pc--caution={card.level === 'caution'}
+              >
+                <label class="pc-row">
+                  <input
+                    type="checkbox"
+                    checked={checkedCards.has(i)}
+                    onchange={() => toggleCard(i)}
+                    disabled={phase !== 'review'}
+                  />
+                  <span class="pc-ic"><ConsentCardIcon icon={card.icon} /></span>
+                  <span class="pc-b">
+                    <span class="pc-t">{card.title}</span>
+                    {#if card.description}<span class="pc-d">{card.description}</span>{/if}
+                    {#if card.warning}
+                      <span class="pc-w">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.86 2h8.28L22 7.86v8.28L16.14 22H7.86L2 16.14V7.86z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+                        <span><strong>Warning:</strong> {card.warning}</span>
+                      </span>
+                    {/if}
+                  </span>
+                </label>
+                <details class="pc-more">
+                  <summary>What this includes</summary>
+                  {#if card.details.length > 0}
+                    <ul class="pc-lines">
+                      {#each card.details as line, j (j)}<li>{line}</li>{/each}
+                    </ul>
+                  {/if}
+                  <p class="pc-tok-label">Exact permissions</p>
+                  {#each card.tokens as token, j (j)}<code class="grant-token">{token}</code>{/each}
+                </details>
+              </li>
+            {/each}
+          </ul>
+          <p class="fine u-fine">
+            Uncheck anything you don’t want to allow. The app may not work fully without it. You can
+            revoke this app’s access later from the app itself.
+          </p>
+          {#if ackNeeded}
+            <label class="ack">
+              <input type="checkbox" bind:checked={dangerAck} disabled={phase !== 'review'} />
+              <span>I understand the warnings above and trust this app with them.</span>
+            </label>
+          {/if}
+        {:else}
+          <p class="section-label" id="grant-list-label">Choose what this app may do</p>
+          <ul class="grants u-list-reset" aria-labelledby="grant-list-label">
+            <li class="grant grant--base">
+              <span class="grant-ic" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>
+              </span>
+              <span class="grant-body">
+                <span class="grant-t">Basic access to your account (always granted)</span>
+                <code class="grant-token">atproto</code>
+              </span>
             </li>
-          {/each}
-        </ul>
-        <p class="fine u-fine">
-          Uncheck anything you don’t want to grant — the app will only be able to do what’s left
-          checked. You can revoke this app’s access later from the app itself.
-        </p>
+            {#each optionalScopes as scope (scope.token)}
+              <li class="grant" class:grant--elevated={scope.elevated}>
+                <label class="grant-check">
+                  <input
+                    type="checkbox"
+                    checked={checked.has(scope.token)}
+                    onchange={() => toggle(scope.token)}
+                    disabled={phase !== 'review'}
+                  />
+                  <span class="grant-body">
+                    <span class="grant-t">{scope.summary}{#if scope.elevated} <em class="grant-warn">(elevated access)</em>{/if}</span>
+                    <code class="grant-token">{scope.token}</code>
+                  </span>
+                </label>
+              </li>
+            {/each}
+          </ul>
+          <p class="fine u-fine">
+            Uncheck anything you don’t want to grant — the app will only be able to do what’s left
+            checked. You can revoke this app’s access later from the app itself.
+          </p>
+        {/if}
 
         {#if preview.matchRequired}
           <!-- Number matching (mandatory for push-delivered prompts): typing the number proves
@@ -516,7 +592,9 @@
         <div class="actions">
           <Button
             onclick={approve}
-            disabled={phase !== 'review' || (preview.matchRequired && !matchNumberValid)}
+            disabled={phase !== 'review' ||
+              (preview.matchRequired && !matchNumberValid) ||
+              (ackNeeded && !dangerAck)}
           >
             {#if phase === 'approving'}<Spinner size={18} /> Waiting for confirmation…{:else}Approve with biometrics{/if}
           </Button>
@@ -839,6 +917,121 @@
     font-size: var(--text-data);
     color: var(--color-muted);
     overflow-wrap: anywhere;
+  }
+
+  /* Capability cards: the sign-in page's cards (custos-oauth `render_cards`) in the wallet's
+     own tokens. Caution and danger carry a word-led warning line, never color alone. */
+  .cards {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+  }
+  .pc {
+    background: var(--color-bg);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
+    padding: var(--space-sm) var(--space-md);
+  }
+  .pc--caution {
+    border-color: var(--color-warning);
+    background: var(--color-warning-surface);
+  }
+  .pc--danger {
+    border-color: var(--color-critical);
+    background: var(--color-critical-surface);
+  }
+  .pc-row {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-sm);
+    cursor: pointer;
+  }
+  .pc-row input[type='checkbox'],
+  .ack input[type='checkbox'] {
+    width: var(--size-icon-2xs);
+    height: var(--size-icon-2xs);
+    flex-shrink: 0;
+    margin: var(--space-3xs) 0 0;
+    accent-color: var(--color-accent);
+  }
+  .pc-ic {
+    display: flex;
+    justify-content: center;
+    width: var(--size-icon-2xs);
+    color: var(--color-muted);
+    flex-shrink: 0;
+    margin-top: var(--space-3xs);
+  }
+  .pc-b {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3xs);
+    min-width: 0;
+  }
+  .pc-t {
+    font-size: var(--text-body);
+    font-weight: var(--weight-semibold);
+    color: var(--color-ink);
+    overflow-wrap: anywhere;
+  }
+  .pc-d {
+    font-size: var(--text-label);
+    line-height: 1.45;
+    color: var(--color-muted);
+  }
+  .pc-w {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2xs);
+    margin-top: var(--space-3xs);
+    font-size: var(--text-label);
+    line-height: 1.45;
+    color: var(--color-warning);
+  }
+  .pc--danger .pc-w {
+    color: var(--color-critical);
+  }
+  .pc-w svg {
+    flex-shrink: 0;
+    margin-top: var(--space-3xs);
+  }
+  /* Indented past the checkbox and the glyph, so it lines up under the card's title. */
+  .pc-more {
+    padding-left: calc(2 * (var(--size-icon-2xs) + var(--space-sm)));
+    font-size: var(--text-label);
+    color: var(--color-muted);
+  }
+  .pc-more summary {
+    cursor: pointer;
+    min-height: var(--size-tap-target);
+    display: flex;
+    align-items: center;
+    color: var(--color-accent);
+  }
+  .pc-more .grant-token {
+    display: block;
+    margin-top: var(--space-3xs);
+  }
+  .pc-lines {
+    margin: 0;
+    padding-left: var(--space-md);
+    line-height: 1.45;
+  }
+  .pc-tok-label {
+    margin: var(--space-2xs) 0 0;
+    font-weight: var(--weight-semibold);
+  }
+  .ack {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-sm);
+    background: var(--color-critical-surface);
+    border: 1px solid var(--color-critical);
+    border-radius: var(--radius-lg);
+    padding: var(--space-sm) var(--space-md);
+    font-size: var(--text-body);
+    color: var(--color-ink);
+    cursor: pointer;
   }
 
   /* Number-match block: framed like a checkpoint, not colored as an alarm — it is a normal,

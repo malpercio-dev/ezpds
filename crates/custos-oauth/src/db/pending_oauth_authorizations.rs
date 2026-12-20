@@ -31,6 +31,8 @@ pub struct PendingOAuthAuthorization {
     /// this request, in which case an approval must present it (the anti-MFA-fatigue proof that
     /// the approver can see the login surface).
     pub match_code: Option<String>,
+    /// The consent cards the sign-in page showed, as JSON (V088); `None` on older rows.
+    pub consent_cards: Option<String>,
 }
 
 /// The fields a newly created pending request carries. Client metadata is snapshotted at creation
@@ -60,6 +62,8 @@ pub struct NewPendingOAuthAuthorization<'a> {
     pub resource: Option<&'a str>,
     /// The scope string as the client sent it (V086), stamped onto the issued code.
     pub client_scope: Option<&'a str>,
+    /// The consent cards the sign-in page shows, as JSON (V088), for the wallet's preview.
+    pub consent_cards: Option<&'a str>,
     /// Time-to-live in seconds (~300 for the 5-minute window).
     pub ttl_secs: i64,
 }
@@ -87,7 +91,7 @@ pub struct CompletedAuthorization {
 
 const SELECT_COLUMNS: &str = "request_id, client_id, client_name, redirect_uri, requested_scope, \
      login_hint, origin, ip, status, datetime(expires_at) <= datetime('now') AS is_expired, \
-     match_code";
+     match_code, consent_cards";
 
 fn map_row(row: &sqlx::sqlite::SqliteRow) -> PendingOAuthAuthorization {
     use sqlx::Row;
@@ -103,6 +107,7 @@ fn map_row(row: &sqlx::sqlite::SqliteRow) -> PendingOAuthAuthorization {
         status: row.get("status"),
         is_expired: row.get::<i64, _>("is_expired") != 0,
         match_code: row.get("match_code"),
+        consent_cards: row.get("consent_cards"),
     }
 }
 
@@ -118,9 +123,9 @@ where
         "INSERT INTO pending_oauth_authorizations \
          (request_id, user_code, client_id, client_name, redirect_uri, code_challenge, \
           code_challenge_method, state, response_type, response_mode, requested_scope, \
-          login_hint, origin, ip, user_agent, dpop_jkt, resource, client_scope, status, \
-          created_at, expires_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', datetime('now'), \
+          login_hint, origin, ip, user_agent, dpop_jkt, resource, client_scope, consent_cards, \
+          status, created_at, expires_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', datetime('now'), \
                  datetime('now', ?))",
     )
     .bind(new.request_id)
@@ -141,6 +146,7 @@ where
     .bind(new.dpop_jkt)
     .bind(new.resource)
     .bind(new.client_scope)
+    .bind(new.consent_cards)
     // A signed modifier string ("+300 seconds" / "-10 seconds"); `{:+}` keeps a negative TTL valid
     // (a plain "+{ttl}" would render "+-10 seconds", which SQLite rejects → NULL expiry).
     .bind(format!("{:+} seconds", new.ttl_secs))

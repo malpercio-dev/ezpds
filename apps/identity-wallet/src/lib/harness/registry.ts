@@ -15,6 +15,7 @@
  */
 import { isOAuthGrant } from '$lib/agent-display';
 import { isDidWeb } from '$lib/did-doc-utils';
+import { GENERIC_CONSENT, HEAVY_CONSENT, SPACE_CONSENT } from './consent-requests';
 import type {
   IdentityInfo,
   VerifiedClaimOp,
@@ -277,6 +278,24 @@ export type CommandName =
 export type Registry = Record<CommandName, Handler>;
 
 /** Read `did` from an args object (the common single-arg case). */
+/** The fake's consent preview for a typed code (or, on the scan path, a request id alone). */
+function harnessConsentPreview(requestId: string, userCode: string): ConsentPreview {
+  const pick = (prefix: string) => userCode.startsWith(prefix) || requestId.includes(prefix);
+  const request = pick('SPACE') ? SPACE_CONSENT : pick('HEAVY') ? HEAVY_CONSENT : GENERIC_CONSENT;
+  return {
+    requestId,
+    clientId: 'https://app.example.com/client-metadata.json',
+    clientName: 'Example App',
+    redirectUri: 'https://app.example.com/callback',
+    origin: 'https://app.example.com',
+    ip: '203.0.113.5',
+    requestedScope: [...request.requestedScope],
+    loginHint: null,
+    matchRequired: pick('PUSH') || requestId.includes('push'),
+    cards: pick('LEGACY') ? [] : structuredClone(request.cards),
+  };
+}
+
 function didArg(args: Record<string, unknown>): string {
   return String(args.did ?? '');
 }
@@ -1520,37 +1539,16 @@ export function buildRegistry(state: WalletState): Registry {
     // ── wallet-confirmed OAuth consent ───────────────────────────────────────
     // A user code starting with "PUSH" fakes a push-delivered prompt (matchRequired), so the
     // number-match UI is reachable in a browser; the matching number is always "42".
-    // A user code starting with "SPACE" previews a granular request carrying an Atproto
-    // Spaces grant, so the space-scope consent copy is reachable in a browser.
-    preview_oauth_consent: (args): ConsentPreview => ({
-      requestId: `poauth-${String(args.userCode ?? 'HARNESS')}`,
-      clientId: 'https://app.example.com/client-metadata.json',
-      clientName: 'Example App',
-      redirectUri: 'https://app.example.com/callback',
-      origin: 'https://app.example.com',
-      ip: '203.0.113.5',
-      requestedScope: String(args.userCode ?? '').startsWith('SPACE')
-        ? [
-            'atproto',
-            'repo:*?action=create&action=update',
-            'space:org.example.bucket?authority=self&collection=org.example.note',
-          ]
-        : ['atproto', 'transition:generic'],
-      loginHint: null,
-      matchRequired: String(args.userCode ?? '').startsWith('PUSH'),
-    }),
+    // "SPACE" previews a granular request carrying an Atproto Spaces grant, "HEAVY" a request
+    // with many capabilities, and "LEGACY" a server that predates the cards (per-token list).
+    preview_oauth_consent: (args): ConsentPreview =>
+      harnessConsentPreview(
+        `poauth-${String(args.userCode ?? 'HARNESS')}`,
+        String(args.userCode ?? '')
+      ),
     // The scan path resolves the same pending request server-side by request_id — same preview shape.
-    preview_oauth_consent_by_request_id: (args): ConsentPreview => ({
-      requestId: String(args.requestId ?? 'poauth-HARNESS'),
-      clientId: 'https://app.example.com/client-metadata.json',
-      clientName: 'Example App',
-      redirectUri: 'https://app.example.com/callback',
-      origin: 'https://app.example.com',
-      ip: '203.0.113.5',
-      requestedScope: ['atproto', 'transition:generic'],
-      loginHint: null,
-      matchRequired: String(args.requestId ?? '').includes('push'),
-    }),
+    preview_oauth_consent_by_request_id: (args): ConsentPreview =>
+      harnessConsentPreview(String(args.requestId ?? 'poauth-HARNESS'), ''),
     confirm_oauth_consent: (args): ConsentDecision => {
       // Mirrors the server's Phase C rule: a push-delivered approval needs the number shown on
       // the sign-in surface, and a wrong one leaves the request pending (typed retry works).

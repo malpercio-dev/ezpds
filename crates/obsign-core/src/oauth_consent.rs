@@ -36,8 +36,8 @@
 //! SIGNING_FAILED, DID_MISMATCH, SERVER_MISMATCH, plus the shared codes) serializes as
 //! `{ code: "SCREAMING_SNAKE_CASE" }` with camelCase fields; the TypeScript union and
 //! the camelCase `ConsentPreview`/`ConsentDecision` types must match their `$lib/ipc`
-//! counterparts. `ConsentPreview.matchRequired` defaults false on deserialize, so a
-//! pre-Phase-C server keeps working.
+//! counterparts. `ConsentPreview.matchRequired` defaults false and `cards` empty on
+//! deserialize, so an older server keeps working.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -91,6 +91,31 @@ pub struct ConsentPreview {
     /// Defaults to `false` so a pre-Phase-C server's preview still deserializes.
     #[serde(default)]
     pub match_required: bool,
+    /// The capability cards the sign-in page shows, built by the server. Empty from a server
+    /// that predates them, in which case the screen lists `requested_scope` token by token.
+    #[serde(default)]
+    pub cards: Vec<ConsentCardView>,
+}
+
+/// One capability card, mirroring the server's `ConsentCard`. `icon` and `level` stay strings so
+/// a newer server's additions pass through to the screen instead of failing the preview.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsentCardView {
+    pub icon: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub level: String,
+    #[serde(default)]
+    pub warning: Option<String>,
+    #[serde(default)]
+    pub details: Vec<String>,
+    /// What the card's toggle grants; unchecking the card drops all of them.
+    pub grant_values: Vec<String>,
+    /// The exact tokens, for the card's expanded view.
+    #[serde(default)]
+    pub tokens: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -681,6 +706,36 @@ mod tests {
             .await
             .unwrap();
         assert!(!result.match_required);
+        assert!(result.cards.is_empty());
+    }
+
+    /// The server's cards deserialize as-is, including an icon or level this build doesn't know.
+    #[test]
+    fn preview_carries_the_servers_cards() {
+        let preview: ConsentPreview = serde_json::from_value(json!({
+            "requestId": REQUEST_ID,
+            "clientId": CLIENT_ID,
+            "clientName": null,
+            "redirectUri": "https://app.example.com/callback",
+            "origin": null,
+            "ip": null,
+            "requestedScope": ["atproto", "repo:app.bsky.feed.post"],
+            "loginHint": null,
+            "cards": [{
+                "icon": "somethingNew",
+                "title": "Your Bluesky activity",
+                "description": "Posts",
+                "level": "default",
+                "warning": null,
+                "details": ["Create, update or delete posts"],
+                "grantValues": ["repo:app.bsky.feed.post"],
+                "tokens": ["repo:app.bsky.feed.post"],
+            }],
+        }))
+        .unwrap();
+        assert_eq!(preview.cards.len(), 1);
+        assert_eq!(preview.cards[0].icon, "somethingNew");
+        assert_eq!(preview.cards[0].grant_values, ["repo:app.bsky.feed.post"]);
     }
 
     #[tokio::test]
