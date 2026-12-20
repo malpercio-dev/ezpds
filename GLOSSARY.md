@@ -197,3 +197,62 @@ _Avoid_: delegate mode, impersonation
 **Sovereign child**:
 A separate identity with its own DID, repo and handle, owned by a parent account on the same PDS, whose recovery key the parent's wallet holds.
 _Avoid_: sub-account, child agent (a child need not be an agent)
+
+## User-facing words
+
+The words people see on the user register: the wallet's onboarding and everyday tier, the OAuth pages, the Custos landing page, and the user docs (see [docs/writing-style.md](docs/writing-style.md) → "Screens and rendered pages"). The protocol term stays correct on the operator register (the wallet's advanced tier, the admin companion, operator docs), but use the plain word wherever both fit.
+
+**Account host**:
+The service that keeps a person's account: it stores their posts and data, signs them in to apps, and keeps them reachable. Say "account host" on a screen's first mention and "host" after. Where the idea needs explaining (choosing a host, the landing page, marketing), it is "your home on the network". Docs introduce the acronym once as "account host (PDS)".
+_Avoid_: PDS, personal data server, server
+
+**Move to a new host**:
+An account migration, as the person experiences it. Their identifier and followers stay the same.
+_Avoid_: migrate, transfer, destination server
+
+**Identity**:
+What Obsign holds and defends. The account lives on a host; the identity is the person's, wherever the account lives.
+_Avoid_: DID (in the user register)
+
+**Identifier**:
+The DID, on the rare user-register screen that must show it.
+_Avoid_: DID, did:plc
+
+**Standard identity / domain identity**:
+A did:plc identity and a did:web identity.
+_Avoid_: did:plc, did:web, PLC identity
+
+**Identity record**:
+The DID document.
+_Avoid_: DID document, did.json (except on the domain-identity screens that ask the person to publish one)
+
+**Public identity directory**:
+The PLC directory.
+_Avoid_: PLC, plc.directory
+
+**Posts and data**:
+The account's repository.
+_Avoid_: repo, repository, records
+
+**Recovery key / device key**:
+Rotation keys, named by who holds them.
+_Avoid_: rotation key
+
+**Host address**:
+The service endpoint in an identity record, or the URL a person types to choose a host.
+_Avoid_: endpoint, server URL
+
+**The share your host keeps**:
+The recovery share held in escrow by the account host. The Share 1/2/3 numbering stays.
+_Avoid_: escrow, escrow share
+
+**Handle**:
+Kept as is; people know it from Bluesky.
+
+**The network**:
+Name Bluesky and say "other apps on the same network". Keep "Atmosphere" to docs and marketing until the term settles.
+_Avoid_: AT Protocol, ATProto, atproto (in the user register), "Bluesky" meaning the whole network
+
+**Server** (operator register):
+The Custos instance an operator runs and the admin companion pairs with.
+_Avoid_: relay (reserved for the network relay that crawls hosts, and for the notification relay, always with its qualifier)
