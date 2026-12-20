@@ -7,14 +7,15 @@ When you open Obsign, it asks one question: **what's your situation?** Pick the
 answer that fits and the app walks you through the right steps.
 
 <figure>
-  <img src="/screenshots/wallet/welcome.png" alt="Obsign's first screen, 'Add an identity — what's your situation?', listing 'Starting fresh', 'I have an account somewhere', 'I lost access to my wallet', and 'My server is gone'" width="280" />
+  <img src="/screenshots/wallet/welcome.png" alt="Obsign's first screen, 'Add an identity — what's your situation?', listing 'I have an account somewhere', 'Starting fresh', 'I lost access to my wallet', and 'My server is gone'" width="280" />
   <figcaption>The first screen asks what you're trying to do and routes you from there.</figcaption>
 </figure>
 
-- **Starting fresh** — create a brand-new identity on a server you choose.
 - **I have an account somewhere** — you already have a Bluesky (or other
   ATProto) account. Obsign puts your device in charge of it; the account stays
   where it is.
+- **Starting fresh** — create a brand-new identity. For now this is invite
+  only: you need a claim code from a host that offers it.
 - **I lost access to my wallet** — bring an identity back onto a new device
   using two of its three backup shares (see
   [Recovering with two shares](/user/backup/#recovering-with-two-shares)).
@@ -31,7 +32,7 @@ your identity list to reach this screen again.
 
 ## Create a new identity
 
-1. Choose **Starting fresh**.
+1. Choose **Starting fresh**. You'll need the claim code your host gave you.
 2. Follow the prompts to pick a handle on an available domain and set up your
    account.
 3. Obsign generates your device key right on your phone and seals it there.

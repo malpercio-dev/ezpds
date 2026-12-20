@@ -23,7 +23,7 @@ from your answer: starting fresh, bringing in an account you already have,
 rebuilding from your backup shares, or getting off a server that's gone.
 
 <figure>
-  <img src="/screenshots/wallet/welcome.png" alt="Obsign welcome screen, 'Add an identity — what's your situation?', with 'Starting fresh', 'I have an account somewhere', 'I lost access to my wallet', and 'My server is gone' options" width="280" />
+  <img src="/screenshots/wallet/welcome.png" alt="Obsign welcome screen, 'Add an identity — what's your situation?', with 'I have an account somewhere', 'Starting fresh', 'I lost access to my wallet', and 'My server is gone' options" width="280" />
   <figcaption>First launch: one situation question, routed to the matching flow.</figcaption>
 </figure>
 
