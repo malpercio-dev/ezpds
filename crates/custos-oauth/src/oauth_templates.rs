@@ -142,8 +142,9 @@ const WALLET_HANDOFF_SCHEME: &str = "obsign";
 /// `login_hint` pre-populates the identifier field (from the ATProto `login_hint` param
 /// or from a previous failed submission so the user can correct their handle).
 /// `error` renders an error banner above the form when credential validation fails.
-/// `wallet` renders the wallet-approval path (typed code + handoff link + status polling) above
-/// the password form; `None` on a password-error re-render, where no pending request exists.
+/// `wallet` renders the wallet-approval path (typed code + handoff link + status polling); `None`
+/// on a password-error re-render, where no pending request exists. `paths` picks which ways to
+/// approve the page offers (see `SignInPaths`); without a wallet path it is the password form.
 /// `connector` is the connector resource the request named, if any; it renders the notice that
 /// the access is not tied to a device key (ADR-0042).
 /// `spaces` supplies the user-legible text for the request's `space:` tokens (see
@@ -166,6 +167,7 @@ pub(super) fn render_consent_page(
     login_hint: Option<&str>,
     error: Option<&str>,
     wallet: Option<&WalletConsentPath>,
+    paths: SignInPaths,
     spaces: &SpaceDisplayMap,
     sets: &[IncludedSetDisplay],
     client_scope: Option<&str>,
@@ -213,28 +215,7 @@ pub(super) fn render_consent_page(
     let cards = build_consent_summary(scope, sets, spaces);
     html.push_str(&render_cards(&cards));
 
-    // Wallet path: the primary path for sovereign / passwordless accounts (which cannot use the
-    // password form at all). Scope reduction moves into the wallet for this path — the granted
-    // set is chosen there, not with the toggles above.
-    if let Some(w) = wallet {
-        html.push_str(&render_wallet_path(w));
-        html.push_str("    <div class=\"divider\"><span>or sign in with a password</span></div>\n");
-    }
-
-    html.push_str(&format!(
-        "    <form method=\"POST\" action=\"/oauth/authorize\" id=\"{CONSENT_FORM_ID}\">\n"
-    ));
-
-    // Sign in.
-    html.push_str("    <div class=\"section-label\">Sign in to approve</div>\n");
-    if let Some(msg) = error {
-        html.push_str("    <div class=\"error-banner\">");
-        html.push_str(ICON_ALERT);
-        html.push_str("<span>");
-        html.push_str(&html_escape(msg));
-        html.push_str("</span></div>\n");
-    }
-    for (name, value) in [
+    let hidden: Vec<(&str, &str)> = vec![
         ("client_id", client_id),
         ("redirect_uri", redirect_uri),
         ("code_challenge", code_challenge),
@@ -245,12 +226,88 @@ pub(super) fn render_consent_page(
         ("response_mode", response_mode.as_str()),
         ("resource", resource.unwrap_or_default()),
         ("client_scope", client_scope.unwrap_or_default()),
-    ] {
+    ];
+    // How the user approves (see `SignInPaths`). The wallet path is the only one for a
+    // passwordless account; scope reduction moves into the wallet there — the granted set is
+    // chosen in Obsign, not with the toggles above.
+    let paths = match wallet {
+        Some(_) => paths,
+        None => SignInPaths::PasswordFirst,
+    };
+    let has_danger = cards.iter().any(|c| c.level == Level::Danger);
+    match (paths, wallet) {
+        (SignInPaths::WalletOnly, Some(w)) => {
+            html.push_str(&render_wallet_path(w));
+            html.push_str(&render_consent_form(&hidden, None, None, false, false));
+        }
+        (SignInPaths::Choose, Some(w)) => {
+            html.push_str("    <p class=\"wants\">How do you sign in?</p>\n");
+            html.push_str("    <details class=\"path\"><summary>Approve with Obsign</summary>\n");
+            html.push_str(&render_wallet_path(w));
+            html.push_str("    </details>\n");
+            html.push_str("    <details class=\"path\"><summary>Use a password</summary>\n");
+            html.push_str(&render_consent_form(
+                &hidden, error, login_hint, true, has_danger,
+            ));
+            html.push_str("    </details>\n");
+        }
+        (_, w) => {
+            html.push_str("    <div class=\"section-label\">Sign in to approve</div>\n");
+            html.push_str(&render_consent_form(
+                &hidden, error, login_hint, true, has_danger,
+            ));
+            if let Some(w) = w {
+                html.push_str(
+                    "    <details class=\"path\"><summary>Approve with Obsign instead</summary>\n",
+                );
+                html.push_str(&render_wallet_path(w));
+                html.push_str("    </details>\n");
+            }
+        }
+    }
+
+    // Footer: which account host is serving this page.
+    html.push_str("    <div class=\"server-info\">");
+    html.push_str(ICON_LOCK);
+    html.push_str("<span>Your account host: ");
+    html.push_str(&html_escape(public_url));
+    html.push_str("</span></div>\n  </div>\n</body>\n</html>");
+    html
+}
+
+/// The consent `<form>`: the request's hidden fields, then either the password sign-in (with
+/// the danger acknowledgment when a card demands it) and Approve, or — on the wallet-only path —
+/// just Deny, since approval happens in Obsign.
+fn render_consent_form(
+    hidden: &[(&str, &str)],
+    error: Option<&str>,
+    login_hint: Option<&str>,
+    with_password: bool,
+    has_danger: bool,
+) -> String {
+    let mut html = String::new();
+    html.push_str(&format!(
+        "    <form method=\"POST\" action=\"/oauth/authorize\" id=\"{CONSENT_FORM_ID}\">\n"
+    ));
+    if let Some(msg) = error {
+        html.push_str("    <div class=\"error-banner\">");
+        html.push_str(ICON_ALERT);
+        html.push_str("<span>");
+        html.push_str(&html_escape(msg));
+        html.push_str("</span></div>\n");
+    }
+    for (name, value) in hidden {
         html.push_str(&format!(
             "      <input type=\"hidden\" name=\"{}\" value=\"{}\" />\n",
             name,
             html_escape(value)
         ));
+    }
+    if !with_password {
+        html.push_str("      <div class=\"actions\">\n");
+        html.push_str("        <button type=\"submit\" name=\"action\" value=\"deny\" class=\"btn btn-deny\" formnovalidate>Deny</button>\n");
+        html.push_str("      </div>\n    </form>\n");
+        return html;
     }
     // autocapitalize/autocorrect/spellcheck are all disabled: handles and DIDs are
     // case-sensitive, lowercase identifiers, so iOS's default first-letter capitalization
@@ -265,7 +322,7 @@ pub(super) fn render_consent_page(
         "      <input type=\"password\" name=\"password\" placeholder=\"Password\" \
          autocomplete=\"current-password\" class=\"field\" />\n",
     );
-    if cards.iter().any(|c| c.level == Level::Danger) {
+    if has_danger {
         html.push_str(DANGER_ACK);
     }
     html.push_str("      <div class=\"actions\">\n");
@@ -275,13 +332,6 @@ pub(super) fn render_consent_page(
     html.push_str(ICON_SEAL_SM);
     html.push_str("Approve</button>\n");
     html.push_str("      </div>\n    </form>\n");
-
-    // Footer: which account host is serving this page.
-    html.push_str("    <div class=\"server-info\">");
-    html.push_str(ICON_LOCK);
-    html.push_str("<span>Your account host: ");
-    html.push_str(&html_escape(public_url));
-    html.push_str("</span></div>\n  </div>\n</body>\n</html>");
     html
 }
 
@@ -324,6 +374,22 @@ fn render_client_origin(client_id: &str) -> String {
             html_escape(client_id)
         ),
     }
+}
+
+// ── Sign-in paths ──────────────────────────────────────────────────────────────
+
+/// Which ways to approve the page offers, decided by the account the request names.
+///
+/// The account is known from the client's `login_hint` when it sends one. A passwordless
+/// account can only approve in Obsign, so it sees nothing else; a password account sees the
+/// password form with Obsign one tap away; an unknown or unnamed account is asked which it uses.
+/// Account existence is already public on atproto (a DID document names its host), so tailoring
+/// the page to the hinted account reveals nothing new.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SignInPaths {
+    Choose,
+    WalletOnly,
+    PasswordFirst,
 }
 
 // ── Permission cards ────────────────────────────────────────────────────────────
@@ -729,6 +795,10 @@ const CONSENT_CSS: &str = r#"
     .pc-lines { margin: 6px 0 0; padding-left: 16px; font-size: 12.5px; color: var(--ink-soft); line-height: 1.45; overflow-wrap: anywhere; }
     .pc-tok-label { font-size: 11.5px; font-weight: 600; color: var(--muted); margin: 8px 0 2px; }
     .pc-tok { display: block; font-family: var(--mono); font-size: 11.5px; color: var(--ink-soft); overflow-wrap: anywhere; margin-top: 2px; }
+    .path { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+    .path > summary { font-size: 15px; font-weight: 600; color: var(--ink); cursor: pointer; min-height: 24px; }
+    .path[open] > summary { margin-bottom: 12px; }
+    form + .path { margin-top: 12px; }
     .ack { display: flex; gap: 9px; align-items: flex-start; font-size: 13.5px; line-height: 1.4; color: var(--ink); margin: 4px 0 12px; cursor: pointer; }
     .ack input { width: 18px; height: 18px; margin-top: 1px; accent-color: var(--aubergine); flex-shrink: 0; }
     .warn-banner {
@@ -1021,6 +1091,7 @@ mod tests {
             None,
             None,
             None,
+            SignInPaths::Choose,
             spaces,
             &[],
             None,
@@ -1083,6 +1154,7 @@ mod tests {
                 None,
                 None,
                 None,
+                SignInPaths::Choose,
                 &SpaceDisplayMap::default(),
                 &[],
                 None,
@@ -1252,6 +1324,7 @@ mod tests {
             None,
             None,
             None,
+            SignInPaths::Choose,
             &SpaceDisplayMap::new(),
             &[],
             None,
@@ -1286,6 +1359,7 @@ mod tests {
             None,
             None,
             None,
+            SignInPaths::Choose,
             &SpaceDisplayMap::new(),
             &[],
             None,
@@ -1346,6 +1420,7 @@ mod tests {
             None,
             None,
             None,
+            SignInPaths::Choose,
             &SpaceDisplayMap::new(),
             &[],
             None,
@@ -1398,6 +1473,7 @@ mod tests {
             None,
             None,
             Some(&wallet),
+            SignInPaths::Choose,
             &SpaceDisplayMap::new(),
             &[],
             None,
@@ -1447,6 +1523,7 @@ mod tests {
             None,
             None,
             Some(&wallet),
+            SignInPaths::Choose,
             &SpaceDisplayMap::new(),
             &[],
             None,

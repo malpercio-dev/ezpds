@@ -1,6 +1,6 @@
 # Readable OAuth consent: proposal
 
-Status: design agreed 2026-12-20. PR 1 (grouping bug fix and long-name clamp) is in progress; PRs 2 and 3 follow. Covers the Custos consent page (`crates/custos-oauth/src/oauth_templates.rs`) and the Obsign wallet review (`OAuthConsentApprovalScreen.svelte`).
+Status: design agreed 2026-12-20. The server consent page (grouping fix, name clamp, capability cards, danger acknowledgment, account-first sign-in) is in PR #851. The wallet's review screen is still to follow. Covers the Custos consent page (`crates/custos-oauth/src/oauth_templates.rs`) and the Obsign wallet review (`OAuthConsentApprovalScreen.svelte`).
 
 ## What's wrong today
 

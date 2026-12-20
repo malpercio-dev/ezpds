@@ -47,7 +47,8 @@ use crate::db::pending_oauth_authorizations::{
     OAuthConsentAuditEventType,
 };
 use crate::oauth_templates::{
-    build_code_redirect, error_page, error_redirect, render_consent_page, WalletConsentPath,
+    build_code_redirect, error_page, error_redirect, render_consent_page, SignInPaths,
+    WalletConsentPath,
 };
 use custos_core::auth::password::{verify_password, VerifyResult, TIMING_DUMMY_HASH};
 use custos_core::auth::rate_limit::{clear_failures, is_rate_limited, record_failure};
@@ -674,6 +675,16 @@ pub async fn get_authorization(
         &display_scope,
     )
     .await;
+    // Which ways to approve the page offers: the hinted account's, or a choice when the client
+    // named none (or one this host doesn't have). A lookup failure only costs the tailoring.
+    let paths = match params.login_hint.as_deref() {
+        Some(hint) => match resolve_identifier(&state.db, hint).await {
+            Ok(Some(account)) if account.password_hash.is_none() => SignInPaths::WalletOnly,
+            Ok(Some(_)) => SignInPaths::PasswordFirst,
+            _ => SignInPaths::Choose,
+        },
+        None => SignInPaths::Choose,
+    };
     let wallet = wallet_codes.as_ref().map(|pending| WalletConsentPath {
         user_code: &pending.user_code,
         request_id: &pending.request_id,
@@ -697,6 +708,7 @@ pub async fn get_authorization(
         params.login_hint.as_deref(),
         None,
         wallet.as_ref(),
+        paths,
         &spaces,
         &sets,
         params.client_scope.as_deref(),
@@ -1072,6 +1084,7 @@ pub async fn post_authorization(State(state): State<CoreState>, body: String) ->
             // The password-error re-render creates no pending request, so the wallet path is
             // omitted here; the user retries the password form (or reloads to get the wallet code).
             None,
+            SignInPaths::PasswordFirst,
             &spaces,
             // No set titles here: describing them could mean network I/O before the rate-limit
             // gate, for the reason `spaces` above resolves nothing. The scope is already
@@ -1723,6 +1736,56 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(match_codes, 0);
+    }
+
+    async fn consent_html_for_hint(state: custos_core::CoreState, hint: Option<&str>) -> String {
+        let mut params = par_params();
+        if let Some(hint) = hint {
+            params["login_hint"] = hint.into();
+        }
+        let resp = get_authorize_via_par(state, params).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 65536).await.unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    /// A passwordless account can only approve in Obsign, so the page offers nothing else.
+    #[tokio::test]
+    async fn a_hinted_passwordless_account_sees_only_the_wallet_path() {
+        let html = consent_html_for_hint(
+            state_with_client_and_mobile_account().await,
+            Some(TEST_HANDLE),
+        )
+        .await;
+        assert!(html.contains("id=\"wallet-path\""));
+        assert!(!html.contains("name=\"password\""), "{html}");
+        assert!(html.contains("value=\"deny\""), "Deny stays on the page");
+    }
+
+    /// A password account leads with the password form, with Obsign one tap away.
+    #[tokio::test]
+    async fn a_hinted_password_account_leads_with_the_password_form() {
+        let html = consent_html_for_hint(
+            state_with_client_and_account_with_password(TEST_PASSWORD).await,
+            Some(TEST_HANDLE),
+        )
+        .await;
+        let password = html.find("name=\"password\"").expect("password form");
+        let wallet = html
+            .find("Approve with Obsign instead")
+            .expect("wallet fallback");
+        assert!(password < wallet);
+    }
+
+    /// With no hint, or a hint this host doesn't know, the page asks how the user signs in.
+    #[tokio::test]
+    async fn an_unknown_or_missing_hint_asks_how_you_sign_in() {
+        for hint in [None, Some("nobody.example.com")] {
+            let html = consent_html_for_hint(state_with_client().await, hint).await;
+            assert!(html.contains("How do you sign in?"), "{hint:?}");
+            assert!(html.contains("<summary>Approve with Obsign</summary>"));
+            assert!(html.contains("<summary>Use a password</summary>"));
+        }
     }
 
     #[tokio::test]
