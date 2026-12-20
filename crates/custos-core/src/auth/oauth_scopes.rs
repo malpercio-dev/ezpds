@@ -81,8 +81,11 @@ pub fn supported_scopes() -> Vec<&'static str> {
 /// consent screen (`custos-oauth`'s `oauth_templates::render_permission_groups`). Kept alongside
 /// `SCOPE_PREFIX_SUMMARY` — the two lists name the same resource types — so a future resource
 /// type is at least a one-file change instead of two independently-maintained matches.
+///
+/// The prefix ends at the first `:` or `?`: a canonical token with more than one collection or
+/// method has no positional and opens its query straight after the prefix (`repo?collection=…`).
 pub fn resource_group_label(token: &str) -> &'static str {
-    match token.split(':').next().unwrap_or(token) {
+    match token.split([':', '?']).next().unwrap_or(token) {
         "repo" => "Repository writes",
         "rpc" => "Cross-service requests",
         "blob" => "File uploads",
@@ -1384,6 +1387,25 @@ fn account_token_allows_action(token: &str, attr: &str, action: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_label_reads_the_prefix_of_a_query_form_token() {
+        assert_eq!(
+            resource_group_label(
+                "repo?collection=app.bsky.feed.like&collection=app.bsky.feed.post"
+            ),
+            "Repository writes"
+        );
+        assert_eq!(
+            resource_group_label("rpc?aud=did:web:api.bsky.app%23bsky_appview&lxm=app.bsky.feed.getTimeline&lxm=app.bsky.feed.getFeed"),
+            "Cross-service requests"
+        );
+        assert_eq!(
+            resource_group_label("repo:app.bsky.feed.post"),
+            "Repository writes"
+        );
+        assert_eq!(resource_group_label("atproto"), "Other");
+    }
 
     fn norm(token: &str) -> Option<String> {
         normalize_token(token)

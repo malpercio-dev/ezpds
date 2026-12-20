@@ -192,11 +192,11 @@ pub(super) fn render_consent_page(
     html.push_str("    <div class=\"section-label\">Application</div>\n");
     html.push_str("    <div class=\"app\">\n      <span class=\"app-mark\">");
     html.push_str(&html_escape(&app_initial));
-    html.push_str("</span>\n      <span>\n        <div class=\"client-name\">");
+    html.push_str("</span>\n      <span class=\"app-text\">\n        <div class=\"client-name\">");
     html.push_str(&html_escape(client_name));
-    html.push_str("</div>\n        <div class=\"client-id\">");
-    html.push_str(&html_escape(client_id));
-    html.push_str("</div>\n      </span>\n    </div>\n");
+    html.push_str("</div>\n");
+    html.push_str(&render_client_origin(client_id));
+    html.push_str("      </span>\n    </div>\n");
 
     if let Some(connector) = connector {
         html.push_str(&render_connector_notice(connector));
@@ -279,6 +279,47 @@ pub(super) fn render_consent_page(
     html.push_str(&html_escape(public_url));
     html.push_str("</span></div>\n  </div>\n</body>\n</html>");
     html
+}
+
+/// The line under the app's name that says where the app is from.
+///
+/// `client_name` is the app's own claim and can say anything, so the line under it carries what
+/// the server verified: the host that served the client metadata. The full `client_id` is shown
+/// only when it is not the conventional `https://<host>/oauth-client-metadata.json`, because one
+/// host can serve several clients and only the path tells them apart. A loopback (`http:`) client
+/// is a native app on the user's own device and has no host worth naming.
+fn render_client_origin(client_id: &str) -> String {
+    let Ok(url) = url::Url::parse(client_id) else {
+        return format!(
+            "        <div class=\"client-id\">{}</div>\n",
+            html_escape(client_id)
+        );
+    };
+    match (url.scheme(), url.host_str()) {
+        ("http", _) => {
+            "        <div class=\"client-host\">An app on this device</div>\n".to_string()
+        }
+        ("https", Some(host)) => {
+            let mut out = format!(
+                "        <div class=\"client-host\">from <strong>{}</strong></div>\n",
+                html_escape(host)
+            );
+            let conventional = url.path() == "/oauth-client-metadata.json"
+                && url.port().is_none()
+                && url.query().is_none();
+            if !conventional {
+                out.push_str(&format!(
+                    "        <div class=\"client-id\">{}</div>\n",
+                    html_escape(client_id)
+                ));
+            }
+            out
+        }
+        _ => format!(
+            "        <div class=\"client-id\">{}</div>\n",
+            html_escape(client_id)
+        ),
+    }
 }
 
 // ── Permission grouping ─────────────────────────────────────────────────────────
@@ -653,8 +694,14 @@ const CONSENT_CSS: &str = r#"
       display: flex; align-items: center; justify-content: center;
       font-family: var(--serif); font-size: 19px;
     }
-    .client-name { font-size: 15px; font-weight: 600; color: var(--ink); }
-    .client-id { font-family: var(--mono); font-size: 12px; color: var(--muted); word-break: break-all; margin-top: 1px; }
+    .app-text { min-width: 0; }
+    .client-name {
+      font-size: 15px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere;
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+    }
+    .client-host { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; margin-top: 1px; }
+    .client-host strong { color: var(--ink); font-weight: 600; }
+    .client-id { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; margin-top: 1px; }
     .scopes { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 6px; }
     .scope-tag {
       font-family: var(--mono); font-size: 12.5px; color: var(--ink-soft);
@@ -668,7 +715,7 @@ const CONSENT_CSS: &str = r#"
       padding: 9px 11px; cursor: pointer;
     }
     .permission-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--aubergine); flex-shrink: 0; }
-    .permission-row .mono { font-family: var(--mono); font-size: 12.5px; color: var(--ink-soft); word-break: break-all; }
+    .permission-row .mono { font-family: var(--mono); font-size: 12.5px; color: var(--ink-soft); overflow-wrap: anywhere; min-width: 0; }
     .permission-row--described { align-items: flex-start; }
     .perm-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
     .perm-title { font-size: 14px; font-weight: 600; color: var(--ink); }
@@ -952,6 +999,36 @@ mod tests {
             spaces,
             None,
         )
+    }
+
+    /// The verified host leads the line under the app's name; the full client id appears only
+    /// when its path is what tells two clients on one host apart.
+    #[test]
+    fn client_origin_names_the_host_and_hides_a_conventional_client_id() {
+        let conventional = render_client_origin("https://plyr.fm/oauth-client-metadata.json");
+        assert!(conventional.contains("from <strong>plyr.fm</strong>"));
+        assert!(!conventional.contains("class=\"client-id\""));
+
+        let custom = render_client_origin("https://app.example.com/clients/a.json");
+        assert!(custom.contains("from <strong>app.example.com</strong>"));
+        assert!(custom.contains("https://app.example.com/clients/a.json"));
+
+        let loopback =
+            render_client_origin("http://localhost?redirect_uri=http%3A%2F%2F127.0.0.1%2Fcb");
+        assert!(loopback.contains("An app on this device"));
+        assert!(!loopback.contains("redirect_uri"));
+    }
+
+    /// A multi-collection grant (what a permission set expands to) is grouped under its resource
+    /// type, not "Other".
+    #[test]
+    fn a_query_form_repo_token_groups_under_repository_writes() {
+        let html = consent_html(
+            "atproto repo?collection=app.bsky.feed.like&collection=app.bsky.feed.post",
+            &SpaceDisplayMap::default(),
+        );
+        assert!(html.contains(">Repository writes</div>"));
+        assert!(!html.contains(">Other</div>"));
     }
 
     /// A connector request carries the unbound-access notice naming the connector's host; no
