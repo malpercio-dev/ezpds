@@ -1,0 +1,14 @@
+{
+  "name": "ezpds",
+  "owner": { "name": "ezpds", "url": "https://github.com/malpercio-dev/ezpds" },
+  "description": "Plugins for agents working with Custos, the ezpds atproto account host.",
+  "plugins": [
+    {
+      "name": "custos",
+      "source": "./tools/agent-kit",
+      "description": "The custos MCP server and a skill for using an atproto account on a Custos host.",
+      "category": "integrations",
+      "tags": ["atproto", "bluesky", "mcp"]
+    }
+  ]
+}

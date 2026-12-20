@@ -25,7 +25,10 @@
 //     (`resolve_web_did_document`) — cache-seeding short-circuits it (as in production only on a
 //     cold cache) — nor the force-refresh cache rewrite for a `did:web`. Step 7 below MODELS the
 //     operator's edit by writing the post-edit document straight into the cache, so its `resolveDid`
-//     assertion documents the end state rather than driving the refresh network leg.
+//     assertion documents the end state rather than driving the refresh network leg. It also
+//     serves that document through `custos_core::test_support::serve_did_web_document`, because
+//     `activateAccount` force-resolves the live document to check the published KEM key; without
+//     it the test fetched the real https://malpercio.dev and failed wherever that was unreachable.
 //   * What is covered elsewhere: only the `#identity`-emission *decision* is method-agnostic (it
 //     branches on `account_exists`, not the DID method) and is unit-tested in `resolve_identity.rs`
 //     against `did:plc`. The `did:web` force-refresh network fetch + rewrite remains production-only.
@@ -426,16 +429,32 @@ async fn didweb_account_migrates_onto_custos_without_custos_serving_did_json() {
     //    effect directly. The `resolveDid` assertion below therefore documents the intended end
     //    state — resolveDid is cache-first, so it necessarily returns what we just wrote — rather
     //    than driving the refresh; treat it as end-state documentation, not as coverage of the leg.
-    let post_edit_doc = serde_json::json!({
-        "@context": ["https://www.w3.org/ns/did/v1"],
-        "id": MIGRATING_DID,
-        "alsoKnownAs": [format!("at://{HANDLE}")],
-        "verificationMethod": [{
+    // The operator publishes both recommended keys; `activateAccount` below refuses a document
+    // that omits the Spaces KEM key the account holds.
+    let recommended_kem_multibase = creds["verificationMethods"]["atproto_kem"]
+        .as_str()
+        .and_then(|key| key.strip_prefix("did:key:"))
+        .expect("a migrated-in account is recommended a #atproto_kem did:key")
+        .to_string();
+    let verification_methods = serde_json::json!([
+        {
             "id": format!("{MIGRATING_DID}#atproto"),
             "type": "Multikey",
             "controller": MIGRATING_DID,
             "publicKeyMultibase": recommended_multibase,
-        }],
+        },
+        {
+            "id": format!("{MIGRATING_DID}#atproto_kem"),
+            "type": "Multikey",
+            "controller": MIGRATING_DID,
+            "publicKeyMultibase": recommended_kem_multibase,
+        },
+    ]);
+    let post_edit_doc = serde_json::json!({
+        "@context": ["https://www.w3.org/ns/did/v1"],
+        "id": MIGRATING_DID,
+        "alsoKnownAs": [format!("at://{HANDLE}")],
+        "verificationMethod": verification_methods,
         "service": [{
             "id": "#atproto_pds",
             "type": "AtprotoPersonalDataServer",
@@ -453,6 +472,7 @@ async fn didweb_account_migrates_onto_custos_without_custos_serving_did_json() {
         rewrote,
         "the cached did:web document row must be rewritten in place"
     );
+    custos_core::test_support::serve_did_web_document(MIGRATING_DID, post_edit_doc.clone());
 
     let resolve_resp = custos_app
         .clone()

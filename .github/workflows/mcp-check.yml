@@ -89,6 +89,24 @@ jobs:
         working-directory: tools/mcp-sidecar
         run: pnpm check
 
+      # The npm package is one bundled file whose manifest lists only the registry dependencies
+      # it imports. Install it from its tarball into an empty project and start it: a dependency
+      # the bundle needs but the manifest misses fails here, before anyone installs it.
+      - name: Pack and smoke-test the npm package (@ezpds/custos-mcp)
+        working-directory: tools/mcp
+        run: |
+          set -euo pipefail
+          pnpm build
+          (cd dist/package && npm pack --pack-destination ..)
+          tarball="$(ls "$PWD"/dist/*.tgz)"
+          smoke="$(mktemp -d)"
+          (cd "$smoke" && npm init -y >/dev/null && npm install --no-audit --no-fund "$tarball")
+          set +e
+          out="$(env -u CUSTOS_PDS_URL "$smoke/node_modules/.bin/custos-mcp" 2>&1)"
+          set -e
+          echo "$out"
+          grep -q 'CUSTOS_PDS_URL is not set' <<<"$out"
+
       - name: Sidecar hermetic suite (registry, forwarding, sessions, redaction, transport, config)
         working-directory: tools/mcp-sidecar
         run: pnpm test

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "custos": {
+      "command": "npx",
+      "args": ["-y", "@ezpds/custos-mcp"],
+      "env": {
+        "CUSTOS_PDS_URL": "https://your-pds.example.com",
+        "CUSTOS_MCP_EMAIL": "you@example.com"
+      }
+    }
+  }
+}

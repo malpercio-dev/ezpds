@@ -79,6 +79,11 @@ jobs:
         # `just ci-pds`.
       - run: cargo binstall -y --locked cargo-audit cargo-deny@0.16.4 && cargo audit --version && cargo deny --version
 
+      - name: Install cargo-nextest
+        run: |
+          "${GITHUB_WORKSPACE}/scripts/install-tool.sh" nextest "${RUNNER_TEMP}/nextest"
+          echo "${RUNNER_TEMP}/nextest" >> "$GITHUB_PATH"
+
       - name: CI gate (fmt, lock-check, clippy, test, audit, deny)
         env:
           # Empty on push/schedule runs: fragment validity is still checked, while the
@@ -88,8 +93,8 @@ jobs:
 
       # The stdio MCP conformance suite (tools/mcp/test/conformance.test.ts) needs a built
       # `pds` binary to spawn its hermetic PDS — `just ci-pds` above already produced one at
-      # target/debug/pds via `cargo test --workspace` (bin targets are built by `cargo test`
-      # by default), so point the suite at it instead of paying for a second `cargo build -p
+      # target/debug/pds via `cargo nextest run --workspace` (bin targets are built for the
+      # integration tests), so point the suite at it instead of paying for a second `cargo build -p
       # pds`. This is a Rust-only lane otherwise, so node/pnpm are set up here rather than at
       # the top of the job.
       - name: Setup pnpm + Node
