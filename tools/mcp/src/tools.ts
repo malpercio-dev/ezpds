@@ -1,5 +1,6 @@
-// The MCP tool surface: a deliberately small set matching the default agent
-// scope profile (repo create/update + blob upload + AppView reads). Every tool
+// The MCP tool surface, matching the default agent scope profile: repo
+// create/update (posts, replies, likes, reposts, follows, profile), blob upload,
+// and AppView reads (timeline, notifications, threads, profiles, author feeds). Every tool
 // runs as the agent registration the user confirmed — writes are attributed to
 // it and visible in the user's audit log.
 //
@@ -359,6 +360,141 @@ async function richTextFacets(session: SessionLike, text: string): Promise<Facet
   return sortFacets(facets);
 }
 
+
+/** The arguments create_post takes; reply_to builds the same post with computed reply refs. */
+interface PostArgs {
+  text: string;
+  reply?: { root: { uri: string; cid: string }; parent: { uri: string; cid: string } };
+  image_path?: string;
+  image_alt?: string;
+  embed?: Record<string, unknown>;
+  langs?: string[];
+  facets?: Record<string, unknown>[];
+}
+
+/** Build an app.bsky.feed.post (facets, image, embed) and create it in the agent's repo. */
+async function publishPost(session: SessionLike, args: PostArgs): Promise<unknown> {
+  const { token, did } = await requireDid(session);
+
+  let embed = args.embed;
+  if (args.image_path) {
+    if (embed) throw new Error('pass either image_path or embed, not both');
+    const uploaded = await uploadBlob(session, token, { path: args.image_path });
+    embed = {
+      $type: 'app.bsky.embed.images',
+      images: [{ image: uploaded.blob, alt: args.image_alt ?? '' }],
+    };
+  }
+
+  const record: Record<string, unknown> = {
+    $type: 'app.bsky.feed.post',
+    text: args.text,
+    createdAt: new Date().toISOString(),
+  };
+  const facets = args.facets ?? (await richTextFacets(session, args.text));
+  if (facets.length) record.facets = facets;
+  if (args.reply) record.reply = args.reply;
+  if (args.langs) record.langs = args.langs;
+  if (embed) record.embed = embed;
+
+  const created = await xrpc(session.pdsUrl, 'com.atproto.repo.createRecord', {
+    method: 'POST',
+    token,
+    body: { repo: did, collection: 'app.bsky.feed.post', record },
+  });
+  return created;
+}
+
+
+/** A strong reference to a record: the pair a like, repost, or reply points at. */
+interface StrongRef {
+  uri: string;
+  cid: string;
+}
+
+/** An `at://did-or-handle/collection/rkey` URI, split. */
+function parseRecordUri(uri: string): { repo: string; collection: string; rkey: string } {
+  const match = /^at:\/\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(uri);
+  if (!match) throw new Error(`not a record AT-URI (at://repo/collection/rkey): ${uri}`);
+  return { repo: match[1]!, collection: match[2]!, rkey: match[3]! };
+}
+
+/**
+ * Look up a post's current CID and record by URI. A post in a repo this PDS hosts is read
+ * directly; any other post is read through the AppView proxy, which is how a reply to
+ * someone on another PDS finds its thread root.
+ */
+async function fetchPost(
+  session: SessionLike,
+  token: string,
+  uri: string,
+): Promise<StrongRef & { value: Record<string, unknown> }> {
+  const { repo, collection, rkey } = parseRecordUri(uri);
+  try {
+    const local = await xrpc(session.pdsUrl, 'com.atproto.repo.getRecord', {
+      params: { repo, collection, rkey },
+    });
+    if (typeof local.cid === 'string' && local.value && typeof local.value === 'object') {
+      return {
+        uri: local.uri ?? uri,
+        cid: local.cid,
+        value: local.value as Record<string, unknown>,
+      };
+    }
+  } catch {
+    // Not hosted here (or not readable): fall through to the AppView.
+  }
+  const viewed = await xrpc(session.pdsUrl, 'app.bsky.feed.getPosts', {
+    token,
+    params: { uris: [uri] },
+  });
+  const post = viewed?.posts?.[0];
+  if (!post || typeof post.cid !== 'string') throw new Error(`post not found: ${uri}`);
+  return { uri: post.uri, cid: post.cid, value: post.record ?? {} };
+}
+
+/** A handle or DID as an agent might write it, without a leading `@`. */
+function bareActor(actor: string): string {
+  return actor.replace(/^@/, '');
+}
+
+/** A DID as given, or the DID a handle resolves to. */
+async function resolveActor(session: SessionLike, actor: string): Promise<string> {
+  const handle = bareActor(actor);
+  if (handle.startsWith('did:')) return handle;
+  const resolved = await xrpc(session.pdsUrl, 'com.atproto.identity.resolveHandle', {
+    params: { handle },
+  });
+  if (typeof resolved.did !== 'string') throw new Error(`handle did not resolve: ${actor}`);
+  return resolved.did;
+}
+
+/** Create one record in the agent's own repo and return the PDS's `{ uri, cid }`. */
+async function createOwnRecord(
+  session: SessionLike,
+  collection: string,
+  record: Record<string, unknown>,
+): Promise<unknown> {
+  const { token, did } = await requireDid(session);
+  return xrpc(session.pdsUrl, 'com.atproto.repo.createRecord', {
+    method: 'POST',
+    token,
+    body: { repo: did, collection, record: { $type: collection, ...record } },
+  });
+}
+
+const actorArg = z
+  .string()
+  .min(1)
+  .describe('The account, as a handle (alice.bsky.social) or a DID (did:plc:…)');
+const postUriArg = z
+  .string()
+  .describe('The post’s at:// URI, as get_record, search_timeline, and the feed tools return it');
+const pageArgs = {
+  limit: z.number().int().min(1).max(100).optional().describe('Number of results'),
+  cursor: z.string().optional().describe('Cursor from a previous page'),
+};
+
 export function registerTools(server: McpServer, resolveSession: SessionResolver): void {
   server.registerTool(
     'whoami',
@@ -447,35 +583,7 @@ export function registerTools(server: McpServer, resolveSession: SessionResolver
     async (args, extra) => {
       const session = resolveSession(extra);
       try {
-        const { token, did } = await requireDid(session);
-
-        let embed = args.embed;
-        if (args.image_path) {
-          if (embed) throw new Error('pass either image_path or embed, not both');
-          const uploaded = await uploadBlob(session, token, { path: args.image_path });
-          embed = {
-            $type: 'app.bsky.embed.images',
-            images: [{ image: uploaded.blob, alt: args.image_alt ?? '' }],
-          };
-        }
-
-        const record: Record<string, unknown> = {
-          $type: 'app.bsky.feed.post',
-          text: args.text,
-          createdAt: new Date().toISOString(),
-        };
-        const facets = args.facets ?? (await richTextFacets(session, args.text));
-        if (facets.length) record.facets = facets;
-        if (args.reply) record.reply = args.reply;
-        if (args.langs) record.langs = args.langs;
-        if (embed) record.embed = embed;
-
-        const created = await xrpc(session.pdsUrl, 'com.atproto.repo.createRecord', {
-          method: 'POST',
-          token,
-          body: { repo: did, collection: 'app.bsky.feed.post', record },
-        });
-        return ok(created);
+        return ok(await publishPost(session, args));
       } catch (err) {
         return relayError(err, session);
       }
@@ -769,6 +877,224 @@ export function registerTools(server: McpServer, resolveSession: SessionResolver
               params: { limit: args.limit, cursor: args.cursor },
             });
         return ok(result);
+      } catch (err) {
+        return relayError(err, session);
+      }
+    },
+  );
+
+
+  // ── AppView reads ──────────────────────────────────────────────────────────
+  // Proxied through the PDS to its configured AppView, like search_timeline, so
+  // they need the default profile's rpc: grant for the AppView audience.
+
+  /** Run one AppView query through the PDS proxy as a tool result. */
+  async function appViewRead(
+    extra: { authInfo?: AuthInfo } | undefined,
+    nsid: string,
+    params: (session: SessionLike) => Record<string, unknown>,
+  ): Promise<ToolResult> {
+    const session = resolveSession(extra);
+    try {
+      const token = await session.accessToken();
+      return ok(await xrpc(session.pdsUrl, nsid, { token, params: params(session) }));
+    } catch (err) {
+      return relayError(err, session);
+    }
+  }
+
+  server.registerTool(
+    'list_notifications',
+    {
+      description:
+        'List the account’s notifications — replies, mentions, quotes, likes, reposts, and ' +
+        'new follows — newest first. Each reply or mention carries the post’s uri and cid, ' +
+        'which reply_to, like, and repost take.',
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        reasons: z
+          .array(z.enum(['like', 'repost', 'follow', 'mention', 'reply', 'quote']))
+          .optional()
+          .describe('Only these notification kinds; omit for all'),
+        ...pageArgs,
+      },
+    },
+    (args, extra) =>
+      appViewRead(extra, 'app.bsky.notification.listNotifications', () => ({
+        reasons: args.reasons,
+        limit: args.limit,
+        cursor: args.cursor,
+      })),
+  );
+
+  server.registerTool(
+    'get_post_thread',
+    {
+      description:
+        'Read a post with its parents and replies (app.bsky.feed.getPostThread), to see a ' +
+        'conversation before answering it.',
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        uri: postUriArg,
+        depth: z
+          .number()
+          .int()
+          .min(0)
+          .max(1000)
+          .optional()
+          .describe('Reply levels below the post (default 6)'),
+        parent_height: z
+          .number()
+          .int()
+          .min(0)
+          .max(1000)
+          .optional()
+          .describe('Parent levels above it (default 80)'),
+      },
+    },
+    (args, extra) =>
+      appViewRead(extra, 'app.bsky.feed.getPostThread', () => ({
+        uri: args.uri,
+        depth: args.depth,
+        parentHeight: args.parent_height,
+      })),
+  );
+
+  server.registerTool(
+    'get_profile',
+    {
+      description:
+        'Read an account’s public profile: display name, bio, follower counts, and whether ' +
+        'this account follows it.',
+      annotations: { readOnlyHint: true },
+      inputSchema: { actor: actorArg },
+    },
+    (args, extra) =>
+      appViewRead(extra, 'app.bsky.actor.getProfile', () => ({ actor: bareActor(args.actor) })),
+  );
+
+  server.registerTool(
+    'get_author_feed',
+    {
+      description: 'Read the posts an account has published, newest first.',
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        actor: actorArg,
+        filter: z
+          .enum([
+            'posts_with_replies',
+            'posts_no_replies',
+            'posts_with_media',
+            'posts_and_author_threads',
+          ])
+          .optional()
+          .describe('Which posts to include (default posts_with_replies)'),
+        ...pageArgs,
+      },
+    },
+    (args, extra) =>
+      appViewRead(extra, 'app.bsky.feed.getAuthorFeed', () => ({
+        actor: bareActor(args.actor),
+        filter: args.filter,
+        limit: args.limit,
+        cursor: args.cursor,
+      })),
+  );
+
+  // ── Social actions ─────────────────────────────────────────────────────────
+  // Each writes one record to the agent's own repo; the PDS's create grant covers them.
+
+  server.registerTool(
+    'reply_to',
+    {
+      description:
+        `Reply to a post. Give the post’s URI and the reply text; the tool looks up the ` +
+        `post’s CID and its thread root, so you do not build reply references yourself. ` +
+        `Takes the same text, image, embed, and facet options as create_post. ${ATTRIBUTION}`,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      inputSchema: {
+        uri: postUriArg.describe('The at:// URI of the post being answered'),
+        text: lexiconText(3000, 300).describe('Reply text: at most 300 graphemes'),
+        image_path: z.string().optional().describe('Image to attach, as in create_post'),
+        image_alt: z.string().optional().describe('Alt text for the attached image'),
+        embed: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe('An app.bsky.embed.* value, as in create_post'),
+        langs: z.array(z.string()).optional().describe('BCP-47 language tags'),
+      },
+    },
+    async (args, extra) => {
+      const session = resolveSession(extra);
+      try {
+        const token = await session.accessToken();
+        const parent = await fetchPost(session, token, args.uri);
+        // A reply's root is its parent's root; a top-level post is its own root.
+        const parentRoot = (parent.value.reply as { root?: Partial<StrongRef> } | undefined)?.root;
+        const parentRef = { uri: parent.uri, cid: parent.cid };
+        const root =
+          typeof parentRoot?.uri === 'string' && typeof parentRoot.cid === 'string'
+            ? { uri: parentRoot.uri, cid: parentRoot.cid }
+            : parentRef;
+        const { uri: _parentUri, ...post } = args;
+        return ok(await publishPost(session, { ...post, reply: { root, parent: parentRef } }));
+      } catch (err) {
+        return relayError(err, session);
+      }
+    },
+  );
+
+  for (const [name, collection, verb] of [
+    ['like', 'app.bsky.feed.like', 'Like'],
+    ['repost', 'app.bsky.feed.repost', 'Repost'],
+  ] as const) {
+    server.registerTool(
+      name,
+      {
+        description:
+          `${verb} a post. Give its URI; the tool looks up the CID the record must pin. ` +
+          `Undo by deleting the returned record (delete_record, when destructive tools are ` +
+          `enabled). ${ATTRIBUTION}`,
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+        inputSchema: { uri: postUriArg },
+      },
+      async (args, extra) => {
+        const session = resolveSession(extra);
+        try {
+          const token = await session.accessToken();
+          const subject = await fetchPost(session, token, args.uri);
+          return ok(
+            await createOwnRecord(session, collection, {
+              subject: { uri: subject.uri, cid: subject.cid },
+              createdAt: new Date().toISOString(),
+            }),
+          );
+        } catch (err) {
+          return relayError(err, session);
+        }
+      },
+    );
+  }
+
+  server.registerTool(
+    'follow',
+    {
+      description:
+        `Follow an account, by handle or DID. Undo by deleting the returned record ` +
+        `(delete_record, when destructive tools are enabled). ${ATTRIBUTION}`,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      inputSchema: { actor: actorArg },
+    },
+    async (args, extra) => {
+      const session = resolveSession(extra);
+      try {
+        const subject = await resolveActor(session, args.actor);
+        return ok(
+          await createOwnRecord(session, 'app.bsky.graph.follow', {
+            subject,
+            createdAt: new Date().toISOString(),
+          }),
+        );
       } catch (err) {
         return relayError(err, session);
       }

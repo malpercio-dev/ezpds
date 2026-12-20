@@ -162,6 +162,12 @@ needed after the agent has been completely inactive for a full assertion lifetim
 | `update_bluesky_profile` | Update the Bluesky profile record `app.bsky.actor.profile` — display name, description, avatar, banner. Read-modify-write, so omitted fields keep their value and an empty string clears one; guarded with `swapRecord` against the CID just read, so a concurrent edit fails with `InvalidSwap` rather than overwriting. Set an image either by path (uploaded for you, from `CUSTOS_MCP_IMAGE_DIR`) or by a blob ref from `upload_blob` |
 | `get_record` / `list_records` | Read a repo by collection (defaults to the onboarded account) |
 | `search_timeline` | Timeline, or post search with `query` — proxied through the PDS to its AppView |
+| `list_notifications` | Replies, mentions, quotes, likes, reposts, follows (`reasons` filters) — AppView, via the PDS |
+| `get_post_thread` | A post with its parents and replies — AppView, via the PDS |
+| `get_profile` / `get_author_feed` | An account's profile, or the posts it published — AppView, via the PDS |
+| `reply_to` | A reply to a post URI: looks up the parent's CID and the thread root itself, then posts as `create_post` does |
+| `like` / `repost` | `app.bsky.feed.like` / `.repost` pinning the post's current CID, from its URI alone |
+| `follow` | `app.bsky.graph.follow` for a handle or DID |
 | `account_status` | `checkAccountStatus`: activation, repo head, record/blob counts |
 | `list_spaces` | Atproto Spaces: list the permissioned spaces the account's repo has written to, filterable by space type or authority DID (needs a `space:` grant) |
 | `space_get_record` / `space_list_records` | Read the account's records inside a permissioned space, addressed by a canonical space ref (needs a `space:` grant) |
