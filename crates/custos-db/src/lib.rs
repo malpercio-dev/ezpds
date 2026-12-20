@@ -2065,6 +2065,44 @@ mod tests {
         assert!(legacy.is_some(), "the legacy V013 client row must be kept");
     }
 
+    /// V087 backdates every already-cached URL client to `created_at` so it is re-fetched on
+    /// next use, and leaves the seeded wallet clients pinned.
+    #[tokio::test]
+    async fn v087_backdates_fetched_clients_and_pins_seeded_ones() {
+        const FETCHED: &str = "https://redth.example/oauth-client-metadata.json";
+        const CANONICAL_WALLET: &str =
+            "https://identitywallet.obsign.org/oauth/client-metadata.json";
+        let pool = in_memory_pool().await;
+        apply_migrations_before(&pool, 87).await;
+        sqlx::query(
+            "INSERT INTO oauth_clients (client_id, client_metadata, created_at) \
+             VALUES (?, '{}', datetime('now', '-2 days'))",
+        )
+        .bind(FETCHED)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let v087 = MIGRATIONS.iter().find(|m| m.version == 87).unwrap();
+        sqlx::raw_sql(v087.sql).execute(&pool).await.unwrap();
+
+        let fetched = oauth::get_oauth_client(&pool, FETCHED)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(fetched.fetched_age_secs, Some(a) if a >= 2 * 86_400 - 1),
+            "a cached URL client must come out stale"
+        );
+        for pinned in [CANONICAL_WALLET, "dev.malpercio.identitywallet"] {
+            let row = oauth::get_oauth_client(&pool, pinned)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.fetched_age_secs, None, "{pinned} must stay pinned");
+        }
+    }
+
     // ── V025 tests ───────────────────────────────────────────────────────────
 
     /// All three admin-device tables exist after V025.

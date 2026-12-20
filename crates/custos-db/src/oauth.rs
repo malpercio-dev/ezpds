@@ -21,6 +21,9 @@ pub struct OAuthClientRow {
     // created_at is unread by handlers (kept for audit value: admin listing, DCR).
     #[allow(dead_code)]
     pub created_at: String,
+    /// Seconds since the metadata document was last fetched from the client's URL. `None`
+    /// for a pinned row (seeded or a test fixture), which is never re-fetched.
+    pub fetched_age_secs: Option<i64>,
 }
 
 /// Subset of RFC 7591 client metadata fields used by the authorization and PAR endpoints.
@@ -74,16 +77,18 @@ pub async fn register_oauth_client(
 ///
 /// Unlike [`register_oauth_client`], a conflict on `client_id` replaces the stored
 /// metadata instead of failing: the row is a cache of a document the client controls,
-/// and two concurrent PARs resolving the same client must not race into a 500.
+/// and two concurrent PARs resolving the same client must not race into a 500. Stamps
+/// `fetched_at`, which starts the copy's TTL.
 pub async fn upsert_oauth_client(
     pool: &SqlitePool,
     client_id: &str,
     client_metadata: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO oauth_clients (client_id, client_metadata, created_at) \
-         VALUES (?, ?, datetime('now')) \
-         ON CONFLICT(client_id) DO UPDATE SET client_metadata = excluded.client_metadata",
+        "INSERT INTO oauth_clients (client_id, client_metadata, created_at, fetched_at) \
+         VALUES (?, ?, datetime('now'), datetime('now')) \
+         ON CONFLICT(client_id) DO UPDATE SET client_metadata = excluded.client_metadata, \
+         fetched_at = datetime('now')",
     )
     .bind(client_id)
     .bind(client_metadata)
@@ -97,20 +102,23 @@ pub async fn get_oauth_client(
     pool: &SqlitePool,
     client_id: &str,
 ) -> Result<Option<OAuthClientRow>, sqlx::Error> {
-    let row: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT client_id, client_metadata, created_at FROM oauth_clients WHERE client_id = ?",
+    let row: Option<(String, String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT client_id, client_metadata, created_at, \
+         CAST(strftime('%s', 'now') AS INTEGER) - CAST(strftime('%s', fetched_at) AS INTEGER) \
+         FROM oauth_clients WHERE client_id = ?",
     )
     .bind(client_id)
     .fetch_optional(pool)
     .await?;
 
-    Ok(
-        row.map(|(client_id, client_metadata, created_at)| OAuthClientRow {
+    Ok(row.map(
+        |(client_id, client_metadata, created_at, fetched_age_secs)| OAuthClientRow {
             client_id,
             client_metadata,
             created_at,
-        }),
-    )
+            fetched_age_secs,
+        },
+    ))
 }
 
 /// Store a newly generated authorization code.
@@ -831,6 +839,48 @@ mod tests {
         assert_eq!(row.client_id, client_id);
         assert_eq!(row.client_metadata, metadata);
         assert!(!row.created_at.is_empty());
+    }
+
+    #[tokio::test]
+    async fn registered_client_is_pinned_and_upserted_client_carries_fetch_age() {
+        let pool = test_pool().await;
+        let pinned = "https://pinned.example.com/client-metadata.json";
+        let fetched = "https://fetched.example.com/client-metadata.json";
+        register_oauth_client(&pool, pinned, "{}").await.unwrap();
+        upsert_oauth_client(&pool, fetched, "{}").await.unwrap();
+
+        let pinned_row = get_oauth_client(&pool, pinned).await.unwrap().unwrap();
+        assert_eq!(
+            pinned_row.fetched_age_secs, None,
+            "a seeded row is never re-fetched"
+        );
+
+        sqlx::query(
+            "UPDATE oauth_clients SET fetched_at = datetime('now', '-1 hour') WHERE client_id = ?",
+        )
+        .bind(fetched)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let age = get_oauth_client(&pool, fetched)
+            .await
+            .unwrap()
+            .unwrap()
+            .fetched_age_secs;
+        assert!(
+            matches!(age, Some(a) if (3599..=3601).contains(&a)),
+            "the backdated row must report about an hour"
+        );
+
+        upsert_oauth_client(&pool, fetched, r#"{"v":2}"#)
+            .await
+            .unwrap();
+        let row = get_oauth_client(&pool, fetched).await.unwrap().unwrap();
+        assert_eq!(row.client_metadata, r#"{"v":2}"#);
+        assert!(
+            matches!(row.fetched_age_secs, Some(a) if a <= 1),
+            "re-upsert restarts the TTL"
+        );
     }
 
     #[tokio::test]

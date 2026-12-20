@@ -366,4 +366,8 @@ pub(super) static MIGRATIONS: &[Migration] = &[
         version: 86,
         sql: include_str!("migrations/V086__oauth_client_scope.sql"),
     },
+    Migration {
+        version: 87,
+        sql: include_str!("migrations/V087__oauth_client_fetched_at.sql"),
+    },
 ];

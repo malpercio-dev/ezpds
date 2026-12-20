@@ -35,7 +35,7 @@ use serde::Deserialize;
 
 use crate::oauth_errors::OAuthTokenError;
 use custos_core::CoreState;
-use custos_db::oauth::{get_oauth_client, ClientMetadata};
+use custos_db::oauth::ClientMetadata;
 
 pub(super) const CLIENT_ASSERTION_TYPE_JWT_BEARER: &str =
     "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -63,23 +63,25 @@ fn invalid_client(description: impl Into<String>) -> OAuthTokenError {
 
 /// Enforce the client's registered `token_endpoint_auth_method` for a token request.
 ///
-/// Reads the client's cached metadata document (resolved and stored at PAR/authorize time;
-/// an unknown client or one whose stored metadata predates the extended fields is treated
-/// as a public client, matching the pre-existing behavior for every seeded row).
+/// Reads the client's cached metadata document (resolved and stored at PAR/authorize time,
+/// re-fetched once past its TTL — see `crate::oauth_client`; an unknown client or one whose
+/// stored metadata predates the extended fields is treated as a public client, matching the
+/// pre-existing behavior for every seeded row).
 pub(super) async fn authenticate_token_client(
     state: &CoreState,
     client_id: &str,
     assertion_type: Option<&str>,
     assertion: Option<&str>,
 ) -> Result<(), OAuthTokenError> {
-    let metadata: ClientMetadata = match get_oauth_client(&state.db, client_id).await {
-        Ok(Some(row)) => serde_json::from_str(&row.client_metadata).unwrap_or_default(),
-        Ok(None) => ClientMetadata::default(),
-        Err(e) => {
-            tracing::error!(error = %e, "failed to load client metadata for token auth");
-            return Err(OAuthTokenError::new("server_error", "database error"));
-        }
-    };
+    let metadata: ClientMetadata =
+        match crate::oauth_client::current_client_metadata(state, client_id).await {
+            Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_default(),
+            Ok(None) => ClientMetadata::default(),
+            Err(e) => {
+                tracing::error!(error = %e, "failed to load client metadata for token auth");
+                return Err(OAuthTokenError::new("server_error", "database error"));
+            }
+        };
 
     match metadata
         .token_endpoint_auth_method
@@ -310,6 +312,95 @@ mod tests {
         let key = SigningKey::generate();
         let assertion = sign_assertion(&key, "k1", valid_claims(CLIENT_ID));
         expect_invalid_client(&state, &assertion).await;
+    }
+
+    /// A client cached as public that has since turned confidential: once the cached copy is past
+    /// its TTL, the token endpoint re-fetches the document and accepts the assertion.
+    #[tokio::test]
+    async fn stale_public_copy_is_refetched_when_client_turns_confidential() {
+        let state = test_state().await;
+        let key = SigningKey::generate();
+        let jwk = jwk_with_kid(&key, "k1");
+        let client_id = crate::test_support::serve_client_metadata(|url| {
+            serde_json::json!({
+                "client_id": url,
+                "redirect_uris": ["http://127.0.0.1/callback"],
+                "token_endpoint_auth_method": "private_key_jwt",
+                "token_endpoint_auth_signing_alg": "ES256",
+                "jwks": { "keys": [jwk] },
+            })
+            .to_string()
+        })
+        .await;
+        let public = serde_json::json!({
+            "client_id": client_id,
+            "redirect_uris": ["http://127.0.0.1/callback"],
+            "token_endpoint_auth_method": "none",
+        });
+        upsert_oauth_client(&state.db, &client_id, &public.to_string())
+            .await
+            .unwrap();
+        let assertion = sign_assertion(&key, "k1", valid_claims(&client_id));
+        let auth = || {
+            authenticate_token_client(
+                &state,
+                &client_id,
+                Some(CLIENT_ASSERTION_TYPE_JWT_BEARER),
+                Some(&assertion),
+            )
+        };
+
+        // Within the TTL the cached copy still decides.
+        assert_eq!(auth().await.unwrap_err().error, "invalid_client");
+
+        sqlx::query("UPDATE oauth_clients SET fetched_at = datetime('now', ?) WHERE client_id = ?")
+            .bind(format!(
+                "-{} seconds",
+                crate::oauth_client::CLIENT_METADATA_TTL_SECS
+            ))
+            .bind(&client_id)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        auth()
+            .await
+            .expect("the re-fetched private_key_jwt document must authenticate the assertion");
+
+        let row = custos_db::oauth::get_oauth_client(&state.db, &client_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            row.client_metadata.contains("private_key_jwt"),
+            "the fresh copy is cached"
+        );
+        assert!(matches!(row.fetched_age_secs, Some(a) if a <= 1));
+    }
+
+    /// A stale copy whose re-fetch fails still answers, so a client-host outage does not end
+    /// working sessions.
+    #[tokio::test]
+    async fn stale_copy_answers_when_refetch_fails() {
+        let state = test_state().await;
+        let client_id = format!("http://127.0.0.1:9/gone-{}.json", uuid::Uuid::new_v4());
+        let public = serde_json::json!({
+            "client_id": client_id,
+            "redirect_uris": ["http://127.0.0.1/callback"],
+            "token_endpoint_auth_method": "none",
+        });
+        upsert_oauth_client(&state.db, &client_id, &public.to_string())
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE oauth_clients SET fetched_at = datetime('now', '-1 day') WHERE client_id = ?",
+        )
+        .bind(&client_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+        assert!(authenticate_token_client(&state, &client_id, None, None)
+            .await
+            .is_ok());
     }
 
     #[tokio::test]
