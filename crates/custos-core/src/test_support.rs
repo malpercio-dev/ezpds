@@ -512,6 +512,31 @@ pub async fn seed_handle(db: &sqlx::SqlitePool, handle: &str, did: &str) {
 /// non-route test code can depend on it too; re-exported for existing route test call sites.
 pub use custos_db::dids::seed_did_document;
 
+/// did:web documents tests serve in place of the network, keyed by DID.
+static SERVED_DID_WEB_DOCUMENTS: std::sync::LazyLock<Mutex<HashMap<String, serde_json::Value>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Answer every live did:web fetch of `did` with `doc` for the rest of the test process.
+///
+/// A did:web document is served over HTTPS from a real domain, which no test can stand in for,
+/// so without this a test that reaches the live fetch (a force refresh, activation's KEM check)
+/// depends on that domain being reachable and unchanged. The map is process-wide: use a DID no
+/// other test serves, and serve the same document from every test that shares one.
+pub fn serve_did_web_document(did: &str, doc: serde_json::Value) {
+    SERVED_DID_WEB_DOCUMENTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(did.to_string(), doc);
+}
+
+pub(crate) fn served_did_web_document(did: &str) -> Option<serde_json::Value> {
+    SERVED_DID_WEB_DOCUMENTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(did)
+        .cloned()
+}
+
 /// Register a fixed test client, seed an account for it, and insert an `oauth_tokens` refresh
 /// row bound to `jkt` (`None` for the pre-V012 legacy shape with no DPoP binding) carrying
 /// `scope`, expiring at `expires_sql` — a SQLite datetime expression such as

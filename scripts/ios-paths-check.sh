@@ -64,6 +64,8 @@ path_deps() {
 #   scripts/ios/**              — the shared iOS toolchain/patch scripts
 #   .github/actions/ios-setup/**— the shared runner-preamble composite action all three
 #                                 lanes use (toolchain, cache, tauri-cli pin, brew shim)
+#   .github/actions/setup-just/** + scripts/install-just.sh — the pinned just install
+#                                 every lane runs its recipes with
 #   .github/actions/setup-pnpm/**— the pnpm+Node composite ios-setup delegates to (and
 #                                 ios-pr-check.yml's own `frontend` job uses directly)
 #   rust-toolchain.toml         — pins the toolchain + iOS targets
@@ -81,6 +83,7 @@ INFRA=(
   "scripts/ios/**"
   ".github/actions/ios-setup/**"
   ".github/actions/setup-just/**"
+  "scripts/install-just.sh"
   ".github/actions/setup-pnpm/**"
   "rust-toolchain.toml"
   "ios/**"

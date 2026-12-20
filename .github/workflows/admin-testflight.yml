@@ -44,6 +44,7 @@ on:
       # just and pnpm+Node composites it delegates to.
       - ".github/actions/ios-setup/**"
       - ".github/actions/setup-just/**"
+      - "scripts/install-just.sh"
       - ".github/actions/setup-pnpm/**"
       - "rust-toolchain.toml"
       - ".github/workflows/admin-testflight.yml"

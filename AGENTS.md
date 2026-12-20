@@ -66,6 +66,7 @@ Release flow: `just set-version X.Y.Z` (PR) → merge → `just release` (cuts/p
 - Shell provides: just, cargo-audit, sqlite (runtime binary + dev headers/library for sqlx's libsqlite3-sys), pkg-config, cargo-tauri, node (22.x), pnpm, rustup, shellcheck, jq, cmake (needed by aws-lc-sys)
 - `LIBSQLITE3_SYS_USE_PKG_CONFIG=1` is set automatically by devenv (links sqlx against Nix-provided SQLite instead of bundled)
 - `DEVELOPER_DIR` and the Apple iOS toolchain are resolved dynamically by `apps/identity-wallet/scripts/ios-env.sh` (sourced by both `enterShell` and the Xcode Run Script, so CLI and Xcode builds agree; iOS-host `CC`/`AR`/linker overrides are gated on `EZPDS_IOS_BUILD=1`, so a plain `cargo build --workspace` / `cargo run -p pds` is unaffected). Full toolchain gotchas: [`apps/identity-wallet/AGENTS.md`](apps/identity-wallet/AGENTS.md).
+- **Claude Code cloud sessions** have no Nix shell: the SessionStart hook `scripts/cloud-session-setup.sh` installs the pinned `just` (`scripts/install-just.sh`, shared with CI) and the pinned toolchain with only the Linux + wasm targets `just ci-pds` needs, and sets `RUSTUP_TOOLCHAIN` so rustup skips the file's iOS/macOS targets. Only the PDS lane runs there; the iOS apps need macOS
 - Binary cache: devenv.cachix.org (activated by `--accept-flake-config`); speeds up cold shell builds significantly
 - nixpkgs pin: `cachix/devenv-nixpkgs/rolling` (devenv's own nixpkgs fork — package versions may differ from upstream nixpkgs.search.dev)
 
