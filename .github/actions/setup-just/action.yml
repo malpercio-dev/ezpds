@@ -1,6 +1,6 @@
 name: Setup just
 description: >
-  Install the pinned just release (scripts/install-just.sh holds the version and checksums, shared
+  Install the pinned just release (scripts/install-tool.sh holds the version and checksums, shared
   with the cloud-session hook). Every job that runs a just recipe (ci.yml, ios-setup) uses this.
 
 runs:
@@ -10,5 +10,5 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        "${GITHUB_WORKSPACE}/scripts/install-just.sh" "${RUNNER_TEMP}/just"
+        "${GITHUB_WORKSPACE}/scripts/install-tool.sh" just "${RUNNER_TEMP}/just"
         echo "${RUNNER_TEMP}/just" >> "$GITHUB_PATH"

@@ -4,9 +4,9 @@
 #
 # A fresh cloud container has neither the dev shell nor `just`, and its first `cargo` call makes
 # rustup install every target rust-toolchain.toml lists (iOS, macOS, aarch64 Linux) though only
-# the Linux PDS lane can build here. This installs the pinned just, installs the pinned toolchain
-# with just the targets `just ci-pds` needs, and pins RUSTUP_TOOLCHAIN for the session so rustup
-# stops reading the file's target list.
+# the Linux PDS lane can build here. This installs the pinned just and cargo-nextest, installs the
+# pinned toolchain with just the targets `just ci-pds` needs, and pins RUSTUP_TOOLCHAIN for the
+# session so rustup stops reading the file's target list.
 set -euo pipefail
 
 [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
@@ -16,7 +16,9 @@ bin="$HOME/.local/bin"
 
 log() { echo "cloud-session-setup: $*" >&2; }
 
-"$root/scripts/install-just.sh" "$bin" >/dev/null || log "could not install just"
+for tool in just nextest; do
+  "$root/scripts/install-tool.sh" "$tool" "$bin" >/dev/null || log "could not install $tool"
+done
 
 channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$root/rust-toolchain.toml")"
 if command -v rustup >/dev/null 2>&1 && [ -n "$channel" ]; then

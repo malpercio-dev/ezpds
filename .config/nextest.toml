@@ -1,0 +1,17 @@
+# cargo-nextest profiles (`just test`, `just ci-pds`). Each test runs in its own process, which
+# is what makes the PDS suite several times faster than libtest's one-process-per-binary runner.
+# Doctests are not run by nextest; the just recipes run `cargo test --doc` beside it.
+
+[profile.default]
+# Local and agent runs: stop at the first failure, and name every test slower than 30s so a new
+# slow test is visible in the run that added it.
+fail-fast = true
+slow-timeout = { period = "30s" }
+final-status-level = "slow"
+
+[profile.ci]
+# CI reports every failure in one run, and kills a test stuck for 5 minutes instead of hanging
+# the job until the workflow timeout.
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 5 }
+final-status-level = "slow"

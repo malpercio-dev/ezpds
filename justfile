@@ -12,8 +12,11 @@ check:
 build:
     cargo build --workspace
 
+# nextest runs each test in its own process (profiles in .config/nextest.toml); it does not run
+# doctests, so `cargo test --doc` runs beside it.
 test:
-    cargo test --workspace
+    cargo nextest run --workspace
+    cargo test --doc --workspace
 
 fmt:
     cargo fmt --all
@@ -323,7 +326,8 @@ ci: checks clippy wasm-check test audit deny
 ci-pds: checks
     cargo clippy --workspace --exclude identity-wallet --exclude admin-companion --all-targets -- -D warnings
     just wasm-check
-    cargo test --workspace --exclude identity-wallet --exclude admin-companion
+    cargo nextest run --workspace --exclude identity-wallet --exclude admin-companion --profile ci
+    cargo test --doc --workspace --exclude identity-wallet --exclude admin-companion
     just audit
     just deny
 
