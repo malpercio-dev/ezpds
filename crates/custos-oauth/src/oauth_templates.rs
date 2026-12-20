@@ -256,7 +256,7 @@ pub(super) fn render_consent_page(
     // case-sensitive, lowercase identifiers, so iOS's default first-letter capitalization
     // (and autocorrect) would silently mangle a typed identifier and break sign-in.
     html.push_str(&format!(
-        "      <input type=\"text\" name=\"identifier\" placeholder=\"alice.bsky.social or did:plc:…\" \
+        "      <input type=\"text\" name=\"identifier\" placeholder=\"yourname.bsky.social\" \
          autocomplete=\"username\" autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" \
          value=\"{}\" class=\"field mono\" />\n",
         html_escape(login_hint.unwrap_or(""))
@@ -276,10 +276,10 @@ pub(super) fn render_consent_page(
     html.push_str("Approve</button>\n");
     html.push_str("      </div>\n    </form>\n");
 
-    // Footer: which PDS is serving this page.
+    // Footer: which account host is serving this page.
     html.push_str("    <div class=\"server-info\">");
     html.push_str(ICON_LOCK);
-    html.push_str("<span>");
+    html.push_str("<span>Your account host: ");
     html.push_str(&html_escape(public_url));
     html.push_str("</span></div>\n  </div>\n</body>\n</html>");
     html
@@ -450,8 +450,8 @@ fn render_connector_notice(connector: &str) -> String {
         .unwrap_or_else(|| connector.to_string());
     format!(
         "    <div class=\"warn-banner\"><span class=\"warn-icon\" aria-hidden=\"true\">{ICON_ALERT}</span>\
-<span><strong>This app connects through {host}.</strong> Its access is not tied to a device key, \
-so anyone who obtains its token can use it until it expires. It cannot change your handle, \
+<span><strong>This app connects through {host}.</strong> Its access isn't tied to your device, \
+so anyone who gets hold of it can use it until it expires. It cannot change your handle, \
 your keys or your account settings.</span></div>\n",
         host = html_escape(&host)
     )
@@ -1090,8 +1090,8 @@ mod tests {
         };
         let html = render(Some("https://mcp.example.com/mcp"));
         assert!(html.contains("This app connects through mcp.example.com."));
-        assert!(html.contains("not tied to a device key"));
-        assert!(!render(None).contains("not tied to a device key"));
+        assert!(html.contains("isn't tied to your device"));
+        assert!(!render(None).contains("isn't tied to your device"));
     }
 
     /// The declaration's name replaces the raw NSID as the row's title, and the resolved
@@ -1146,7 +1146,7 @@ mod tests {
         )]);
 
         assert!(consent_html(&format!("atproto {token}"), &spaces)
-            .contains("In spaces under atmoboards.com (did:plc:abc123)"),);
+            .contains("In spaces run by atmoboards.com (did:plc:abc123)"),);
     }
 
     /// An authority with no verified handle says so in words and shows its DID.
@@ -1167,8 +1167,7 @@ mod tests {
         let html = consent_html(&format!("atproto {token}"), &spaces);
         assert!(
             html.contains(
-                "pc-d\">In spaces under an unverified authority \
-(did:plc:abc123, no verified handle)"
+                "pc-d\">In spaces run by an account we couldn&#39;t confirm (did:plc:abc123)"
             ),
             "{html}"
         );
@@ -1215,7 +1214,7 @@ mod tests {
 
         let html = consent_html(&format!("atproto {token}"), &spaces);
         assert!(!html.contains("<li class=\"pc pc--danger\">"), "{html}");
-        assert!(html.contains("In spaces under any authority"), "{html}");
+        assert!(html.contains("In spaces run by anyone"), "{html}");
     }
 
     /// With nothing resolved — the password-error re-render — the row falls back to the raw

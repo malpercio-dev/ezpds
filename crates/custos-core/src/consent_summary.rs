@@ -63,7 +63,7 @@ pub struct ConsentCard {
 
 const DANGER_IDENTITY: &str = "Could permanently break or take over your account";
 const DANGER_FULL: &str = "Gives this app almost everything your account can do";
-const DANGER_BROAD_SPACE: &str = "Covers every kind of space, under any authority, including \
+const DANGER_BROAD_SPACE: &str = "Covers every kind of space, run by anyone, including \
 spaces you join later. Grant it only to an app you would trust with all of them.";
 const CAUTION_ANY_SERVICE: &str = "Not limited to one service";
 const CAUTION_ALL_DATA: &str = "Not limited to one app's data";
@@ -781,12 +781,12 @@ fn space_card(token: &str, display: Option<&SpaceDisplay>) -> ConsentCard {
     // The unverified state is said in words, and the DID is on the card in both states: a
     // handle is a claim the user should be able to check against the identifier it stands for.
     detail.push(match (&display.authority, display.any_authority) {
-        (_, true) => "In spaces under any authority".to_string(),
+        (_, true) => "In spaces run by anyone".to_string(),
         (Some(AuthorityDisplay::Verified { handle, did }), _) => {
-            format!("In spaces under {handle} ({did})")
+            format!("In spaces run by {handle} ({did})")
         }
         (Some(AuthorityDisplay::Unverified { did }), _) => {
-            format!("In spaces under an unverified authority ({did}, no verified handle)")
+            format!("In spaces run by an account we couldn't confirm ({did})")
         }
         (None, _) => "In your own spaces".to_string(),
     });
