@@ -19,11 +19,11 @@ device photos.
 ## Getting started
 
 The first launch asks a single question — what's your situation? — and routes you
-from your answer: starting fresh, bringing in an account you already have,
+from your answer: bringing in an account you already have, starting fresh,
 rebuilding from your backup shares, or getting off a host that's gone.
 
 <figure>
-  <img src="/screenshots/wallet/welcome.png" alt="Obsign welcome screen, 'Add an identity — what's your situation?', with 'Starting fresh', 'I have an account somewhere', 'I lost access to my wallet', and 'My account host shut down' options" width="280" />
+  <img src="/screenshots/wallet/welcome.png" alt="Obsign welcome screen, 'Add an identity — what's your situation?', with 'I have an account somewhere', 'Starting fresh', 'I lost access to my wallet', and 'My account host shut down' options" width="280" />
   <figcaption>First launch: one situation question, routed to the matching flow.</figcaption>
 </figure>
 

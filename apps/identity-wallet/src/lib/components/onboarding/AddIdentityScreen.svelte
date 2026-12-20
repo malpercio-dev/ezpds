@@ -13,6 +13,11 @@
   // rebuild. So the screen asks the question they can answer and does the routing itself.
   //
   // Every downstream ceremony is unchanged; this screen only chooses which one to enter.
+  //
+  // "I have an account somewhere" leads because it is the path that works against any host:
+  // the wallet takes custody of an identity whose data stays where it already lives. Making a
+  // brand-new identity needs a host that runs the create ceremony and has issued the person a
+  // claim code, so its row says so before anyone taps it rather than failing three screens in.
   let {
     onfresh,
     onexisting,
@@ -50,22 +55,22 @@
 
   <div class="options">
     <NavRow
-      title="Starting fresh"
-      subtitle="Make a new identity with an account host you choose"
-      onclick={onfresh}
-    >
-      {#snippet icon()}
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14" /><path d="M5 12h14" /></svg>
-      {/snippet}
-    </NavRow>
-
-    <NavRow
       title="I have an account somewhere"
       subtitle="Take charge of a Bluesky account (or similar) you already have"
       onclick={onexisting}
     >
       {#snippet icon()}
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a4 4 0 0 0-4-4h-3.5" /><path d="m16 5-3 3 3 3" /><path d="M7 8v12" /><circle cx="7" cy="5" r="2" /></svg>
+      {/snippet}
+    </NavRow>
+
+    <NavRow
+      title="Starting fresh"
+      subtitle="Invite only for now: you need a claim code from an account host"
+      onclick={onfresh}
+    >
+      {#snippet icon()}
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14" /><path d="M5 12h14" /></svg>
       {/snippet}
     </NavRow>
 

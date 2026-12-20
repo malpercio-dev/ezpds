@@ -1,7 +1,14 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-  import { checkIdentityStatus, type IdentityStatus, type UnauthorizedChange } from '$lib/ipc';
+  import {
+    checkIdentityStatus,
+    getPdsCapabilities,
+    hasPdsCapability,
+    type IdentityStatus,
+    type PdsCapabilities,
+    type UnauthorizedChange,
+  } from '$lib/ipc';
   import { extractHandle, extractPdsFromPlcDoc, truncateDid, isDidWeb } from '$lib/did-doc-utils';
   import { hostOf } from '$lib/url';
   import {
@@ -84,6 +91,35 @@
   let handle = $derived(extractHandle(didDoc));
   let pdsUrl = $derived(extractPdsFromPlcDoc(didDoc));
   let isWeb = $derived(isDidWeb(did));
+
+  /**
+   * What this identity's host advertises. "Sign in to an app" (consent confirmed in the
+   * wallet) and "My agents" are Custos features, so a row stays hidden until the host says
+   * it serves that feature: an identity on bsky.social or any other host never sees a door
+   * that cannot open. An unreachable host reads as advertising nothing, the same as
+   * `getPdsCapabilities` documents.
+   */
+  let hostCapabilities = $state<PdsCapabilities | null>(null);
+  let offersWalletConsent = $derived(hasPdsCapability(hostCapabilities, 'walletConsent'));
+  let offersAgents = $derived(hasPdsCapability(hostCapabilities, 'agents'));
+
+  $effect(() => {
+    const url = pdsUrl;
+    hostCapabilities = null;
+    if (!url) return;
+    let stale = false;
+    getPdsCapabilities(url)
+      .then((caps) => {
+        if (!stale) hostCapabilities = caps;
+      })
+      .catch((e) => {
+        // A malformed endpoint in the DID document: offer nothing host-gated.
+        console.warn('Host capability probe failed:', e);
+      });
+    return () => {
+      stale = true;
+    };
+  });
 
   /** Whether the state rests on a reading the wallet could actually take (see the rule). */
   let verified = $derived(isVerified(did, plcVerified));
@@ -223,11 +259,13 @@
 
   <section class="zone u-stack-xs">
     <h2 class="zone-label">Use</h2>
-    <NavRow title="Sign in to an app" subtitle="Approve a sign-in with a code or QR" onclick={onsignin}>
-      {#snippet icon()}
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><path d="m10 17 5-5-5-5" /><path d="M15 12H3" /></svg>
-      {/snippet}
-    </NavRow>
+    {#if offersWalletConsent}
+      <NavRow title="Sign in to an app" subtitle="Approve a sign-in with a code or QR" onclick={onsignin}>
+        {#snippet icon()}
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><path d="m10 17 5-5-5-5" /><path d="M15 12H3" /></svg>
+        {/snippet}
+      </NavRow>
+    {/if}
     <NavRow
       title="Sign in to Bluesky"
       subtitle="App passwords for Bluesky and other clients"
@@ -237,11 +275,13 @@
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 10.6a6 6 0 1 0-3.2 3.2L11 15.5l2 .3.3 2L15 19l1.5 1.5 2.5-2.5-6.4-7.4z" /><circle cx="8" cy="8" r="1.2" /></svg>
       {/snippet}
     </NavRow>
-    <NavRow title="My agents" subtitle="What you've connected, and what it can do" onclick={onagents}>
-      {#snippet icon()}
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2" /><path d="M12 4v4" /><circle cx="12" cy="3" r="1" /><path d="M9 13h.01" /><path d="M15 13h.01" /><path d="M9.5 16.5h5" /></svg>
-      {/snippet}
-    </NavRow>
+    {#if offersAgents}
+      <NavRow title="My agents" subtitle="What you've connected, and what it can do" onclick={onagents}>
+        {#snippet icon()}
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2" /><path d="M12 4v4" /><circle cx="12" cy="3" r="1" /><path d="M9 13h.01" /><path d="M15 13h.01" /><path d="M9.5 16.5h5" /></svg>
+        {/snippet}
+      </NavRow>
+    {/if}
   </section>
 
   <section class="zone u-stack-xs">
