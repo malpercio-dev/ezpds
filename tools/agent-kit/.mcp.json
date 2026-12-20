@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "custos": {
+      "command": "npx",
+      "args": ["-y", "@ezpds/custos-mcp"],
+      "env": {
+        "CUSTOS_PDS_URL": "${user_config.pds_url}",
+        "CUSTOS_MCP_EMAIL": "${user_config.email}",
+        "CUSTOS_MCP_IMAGE_DIR": "${user_config.image_dir}",
+        "CUSTOS_MCP_ALLOW_DESTRUCTIVE": "${user_config.allow_destructive}"
+      }
+    }
+  }
+}

@@ -92,6 +92,7 @@ Every crate and app below has its own AGENTS.md; read it before editing there.
 - `nix/` - NixOS module for the OCI container
 - `sites/marketing/` / `sites/docs/` - Static marketing site and the Starlight docs site
 - `tools/mcp/` / `tools/mcp-sidecar/` - Custos MCP: stdio server (self-hosted) and Streamable-HTTP sidecar (hosted, ADR-0023/0024)
+- `tools/agent-kit/` - Agent-agnostic skill + MCP config for using Custos, wrapped as a Claude Code plugin; the root `.claude-plugin/marketplace.json` lists it (`claude plugin validate`)
 - `tools/oauth-conformance/` / `tools/interop/` / `tools/lexgen/` / `tools/screenshots/` - OAuth wire-contract suite, live interop CLI, lexicon type generator, docs screenshots
 - `vendor/atrium-repo-patch/` - atrium-repo with the MST split fix ([ADR-0034](docs/architecture/decisions/0034-vendored-atrium-repo-mst-patch.md))
 - `docs/` - Specs, plans, `architecture/` (ADRs in `decisions/`), `security/` (threat model, IPC boundary), `operations/` (runbooks, scheduled agents). Shipped plans live in `docs/archive/`
