@@ -5,7 +5,7 @@ description: A visual tour of the Custos operator console, from claim codes and 
 
 A tour of the Custos operator console (the admin companion app). Every image here is
 generated automatically from the app's own browser test harness across named scenarios,
-including a degraded relay, so the pictures track the real UI and cannot quietly drift.
+including a degraded server, so the pictures track the real UI and cannot quietly drift.
 
 :::note[These are browser renders, not device captures]
 These screenshots come from running the app frontend in a browser (the test harness),
@@ -18,7 +18,7 @@ diagrams, not pixel-exact device photos.
 
 ## Home — mint a claim code
 
-The console opens on the active relay, ready to mint a single-use, device-signed account
+The console opens on the active server, ready to mint a single-use, device-signed account
 claim code. A **Relay federation** block up top reports whether the upstream relay is
 actually crawling this server (status, exact events behind, last seen) with a
 **Request crawl** re-invite (see
@@ -26,33 +26,33 @@ actually crawling this server (status, exact events behind, last seen) with a
 
 <figure>
   <img src="/screenshots/admin/home.png" alt="Custos console home screen with a Relay federation readout and a claim-code mint action" width="280" />
-  <figcaption>Home: the relay-federation readout, then mint a single-use, device-signed claim code for the active relay.</figcaption>
+  <figcaption>Home: the relay-federation readout, then mint a single-use, device-signed claim code for the active server.</figcaption>
 </figure>
 
-Before any relay is paired, the console asks you to pair this operator device.
+Before any server is paired, the console asks you to pair this operator device.
 
 <figure>
   <img src="/screenshots/admin/home-unpaired.png" alt="Custos console home screen before pairing, offering 'Pair this device'" width="280" />
-  <figcaption>Before pairing: no relay is bound to this operator device yet.</figcaption>
+  <figcaption>Before pairing: no server is bound to this operator device yet.</figcaption>
 </figure>
 
 ## Pairing
 
-Pair a device with a relay by QR or manual entry.
+Pair a device with a server by QR or manual entry.
 
 <figure>
   <img src="/screenshots/admin/pair.png" alt="Custos console pair screen with QR and manual entry" width="280" />
-  <figcaption>Pair with a relay by QR or manual entry.</figcaption>
+  <figcaption>Pair with a server by QR or manual entry.</figcaption>
 </figure>
 
 ## Accounts
 
-Every account on one relay, searchable by handle or DID, with a per-row blob-quota
+Every account on one server, searchable by handle or DID, with a per-row blob-quota
 readout.
 
 <figure>
   <img src="/screenshots/admin/accounts.png" alt="Custos console accounts list with search and per-row quota bars" width="280" />
-  <figcaption>Every account on one relay, searchable, with per-row blob quota.</figcaption>
+  <figcaption>Every account on one server, searchable, with per-row blob quota.</figcaption>
 </figure>
 
 ## Claim codes
@@ -66,12 +66,12 @@ The claim-code inventory splits live credentials from terminal history.
 
 ## Devices
 
-Every admin device registered on one relay — active and revoked — with a remote revoke
+Every admin device registered on one server — active and revoked — with a remote revoke
 for a lost device.
 
 <figure>
   <img src="/screenshots/admin/devices.png" alt="Custos console devices list with remote revoke" width="280" />
-  <figcaption>Admin devices on one relay, with remote revoke for a lost device.</figcaption>
+  <figcaption>Admin devices on one server, with remote revoke for a lost device.</figcaption>
 </figure>
 
 ## Moderation
@@ -109,16 +109,16 @@ In-flight device transfers an operator can watch and cancel.
 
 ## Server status
 
-One relay's health as it reports it: version and uptime, account counts, blob and block
+One server's health as it reports it: version and uptime, account counts, blob and block
 totals, firehose state, and background-sweep last-runs. Facts only; nothing here is a
 verdict.
 
 <figure>
   <img src="/screenshots/admin/status.png" alt="Custos console server status readout" width="280" />
-  <figcaption>One relay's health as it reports it — facts only.</figcaption>
+  <figcaption>One server's health as it reports it — facts only.</figcaption>
 </figure>
 
-On a degraded relay, a troubled background sweep is flagged with a trailing `!` glyph and a
+On a degraded server, a troubled background sweep is flagged with a trailing `!` glyph and a
 named fault: `stale` when its passes have stopped completing (the sweep is dead), or
 `failed <n>` when a pass ran but recorded `n` errors (for blob GC, an account whose
 reconcile failed is skipped, so its blobs stay uncollected, and its disk unreclaimed,
@@ -126,24 +126,24 @@ until the fault is fixed). Naming each fault keeps the two
 legible apart on a row that carries both; status is never signaled by color alone.
 
 <figure>
-  <img src="/screenshots/admin/status-degraded.png" alt="Custos console server status for a degraded relay with stale-sweep glyphs" width="280" />
-  <figcaption>A degraded relay: stale sweeps flagged by glyph, never color alone.</figcaption>
+  <img src="/screenshots/admin/status-degraded.png" alt="Custos console server status for a degraded server with stale-sweep glyphs" width="280" />
+  <figcaption>A degraded server: stale sweeps flagged by glyph, never color alone.</figcaption>
 </figure>
 
 ## Settings
 
-Per-relay pairings, the global admin key, and the biometric toggle.
+Per-server pairings, the global admin key, and the biometric toggle.
 
 <figure>
-  <img src="/screenshots/admin/settings.png" alt="Custos console settings with per-relay pairings" width="280" />
-  <figcaption>Per-relay pairings, the global admin key, and the biometric toggle.</figcaption>
+  <img src="/screenshots/admin/settings.png" alt="Custos console settings with per-server pairings" width="280" />
+  <figcaption>Per-server pairings, the global admin key, and the biometric toggle.</figcaption>
 </figure>
 
-Further down, a **Diagnostics** section exports a redacted, per-relay network-error log for
-troubleshooting: operation names, relay hosts, statuses, and short error codes only, never
+Further down, a **Diagnostics** section exports a redacted, per-server network-error log for
+troubleshooting: operation names, server hosts, statuses, and short error codes only, never
 credentials, keys, signed requests, or claim codes.
 
 <figure>
   <img src="/screenshots/admin/settings-diagnostics.png" alt="Custos console settings scrolled to the Diagnostics section with an 'Export diagnostics' button" width="280" />
-  <figcaption>The diagnostics export — a redacted relay-error log for handing a problem to support.</figcaption>
+  <figcaption>The diagnostics export — a redacted server-error log for handing a problem to support.</figcaption>
 </figure>

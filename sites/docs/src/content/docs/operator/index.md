@@ -12,12 +12,12 @@ If you are _using_ an identity rather than running a server, you want
 
 <figure>
   <img src="/screenshots/admin/home.png" alt="Custos operator console home screen for minting a device-signed account claim code" width="280" />
-  <figcaption>The operator console — minting a device-signed claim code for the active relay. See every console screen in the <a href="/operator/screens/">tour</a>.</figcaption>
+  <figcaption>The operator console — minting a device-signed claim code for the active server. See every console screen in the <a href="/operator/screens/">tour</a>.</figcaption>
 </figure>
 
 ## What you run
 
-- **[Running a relay](/operator/running-a-relay/)** — stand up the PDS, its
+- **[Running a server](/operator/running-a-relay/)** — stand up the PDS, its
   health, and what you are (and aren't) responsible for.
 - **[Configuration](/operator/configuration/)** — the config and environment
   surface that tunes a deployment.

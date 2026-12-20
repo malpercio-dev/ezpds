@@ -45,7 +45,7 @@ export function classifyRelayError(error: unknown): ErrorView {
       // renders it). Calm-slate "info", not an alarm: nothing is wrong with the credential.
       return { status: 'info', chipLabel: 'unreachable', message, recovery: 'retry' };
     case 'INVALID_RELAY_URL':
-      return { status: 'error', chipLabel: 'bad relay url', message, recovery: 'none' };
+      return { status: 'error', chipLabel: 'bad server url', message, recovery: 'none' };
     case 'RELAY_REJECTED':
       // A revoked device (the relay's one non-generic status) — access is gone; the operator
       // forgets this server or switches to another, they do not blindly re-pair.
@@ -97,9 +97,9 @@ export function describeRelayError(error: unknown): string {
     case 'NOT_PAIRED':
       return 'This device is not paired yet. Pair it first.';
     case 'INVALID_RELAY_URL':
-      return 'That relay URL is not a valid address.';
+      return 'That server URL is not a valid address.';
     case 'UNREACHABLE':
-      return 'Could not reach the relay. Check the URL and your connection.';
+      return 'Could not reach the server. Check the URL and your connection.';
     case 'RELAY_REJECTED':
       // 403 is the one non-generic relay status: this device was revoked server-side.
       if (e.status === 403) {
@@ -108,7 +108,7 @@ export function describeRelayError(error: unknown): string {
       // 401 covers an expired/used pairing code, a bad signature, or — for a signed
       // request — a clock outside the relay's ±60s window. Surface the time hint too.
       if (e.status === 401) {
-        return 'The relay rejected the request. The pairing code may be expired or used, or this device clock may be off — check the device time.';
+        return 'The server rejected the request. The pairing code may be expired or used, or this device clock may be off — check the device time.';
       }
       // 404: the lookup was well-formed and authenticated; the server just has no
       // matching record. Literal truth, no alarm.
@@ -126,16 +126,16 @@ export function describeRelayError(error: unknown): string {
         const reason = e.message?.trim();
         if (!reason) {
           return e.status === 400
-            ? 'The relay rejected the request as invalid.'
-            : 'The relay refused the request and gave no reason (HTTP 409).';
+            ? 'The server rejected the request as invalid.'
+            : 'The server refused the request and gave no reason (HTTP 409).';
         }
         const quoted =
           reason.length > MAX_QUOTED_RELAY_TEXT
             ? `${reason.slice(0, MAX_QUOTED_RELAY_TEXT)}…`
             : reason;
-        return `The relay reported: ${quoted}`;
+        return `The server reported: ${quoted}`;
       }
-      return `The relay rejected the request (HTTP ${e.status}).`;
+      return `The server rejected the request (HTTP ${e.status}).`;
     case 'NO_SUCH_PAIRING':
       return 'That server is no longer in this device list. It may have been removed on another screen.';
     case 'SELF_REVOKE_NOT_ALLOWED':
@@ -145,7 +145,7 @@ export function describeRelayError(error: unknown): string {
     case 'KEYCHAIN':
       return 'A secure-storage error occurred on this device.';
     case 'BAD_RESPONSE':
-      return 'The relay returned an unexpected response.';
+      return 'The server returned an unexpected response.';
     default:
       return 'Something went wrong. Try again.';
   }

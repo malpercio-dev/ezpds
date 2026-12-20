@@ -37,7 +37,7 @@ describe('classifyRelayError', () => {
   it('classifies INVALID_RELAY_URL as error, with no recovery affordance', () => {
     expect(classifyRelayError(INVALID_RELAY_URL)).toEqual({
       status: 'error',
-      chipLabel: 'bad relay url',
+      chipLabel: 'bad server url',
       message: describeRelayError(INVALID_RELAY_URL),
       recovery: 'none',
     });
@@ -161,7 +161,7 @@ describe('describeRelayError', () => {
   });
 
   it('includes the raw HTTP status for an unrecognized rejection status', () => {
-    expect(describeRelayError(REJECTED_500)).toBe('The relay rejected the request (HTTP 500).');
+    expect(describeRelayError(REJECTED_500)).toBe('The server rejected the request (HTTP 500).');
   });
 
   // The 400 branch is the enum's ONE server-quoted field (ADR-0031 rule 4): the relay's
@@ -173,7 +173,7 @@ describe('describeRelayError', () => {
       status: 400,
       message: 'claim code already redeemed',
     };
-    expect(describeRelayError(rejected)).toBe('The relay reported: claim code already redeemed');
+    expect(describeRelayError(rejected)).toBe('The server reported: claim code already redeemed');
   });
 
   it('bounds a relay-supplied 400 reason so an HTML error page cannot render as one', () => {
@@ -184,8 +184,8 @@ describe('describeRelayError', () => {
     };
     const message = describeRelayError(rejected);
     // 240 chars of quoted text + the single-character ellipsis, behind the lead.
-    expect(message.startsWith('The relay reported: ')).toBe(true);
-    expect(message).toHaveLength('The relay reported: '.length + 240 + 1);
+    expect(message.startsWith('The server reported: ')).toBe(true);
+    expect(message).toHaveLength('The server reported: '.length + 240 + 1);
     expect(message.endsWith('…')).toBe(true);
   });
 
@@ -199,7 +199,7 @@ describe('describeRelayError', () => {
       status: 'info',
       chipLabel: 'refused',
       message:
-        'The relay reported: account is not active; a #sync would contradict its status',
+        'The server reported: account is not active; a #sync would contradict its status',
       recovery: 'none',
     });
   });
@@ -207,13 +207,13 @@ describe('describeRelayError', () => {
   it('falls back to a fixed sentence when the relay sent no 409 reason', () => {
     const blank: RelayClientError = { code: 'RELAY_REJECTED', status: 409, message: '' };
     expect(describeRelayError(blank)).toBe(
-      'The relay refused the request and gave no reason (HTTP 409).',
+      'The server refused the request and gave no reason (HTTP 409).',
     );
   });
 
   it('falls back to a fixed sentence when the relay sent no 400 reason', () => {
     const blank: RelayClientError = { code: 'RELAY_REJECTED', status: 400, message: '   ' };
-    expect(describeRelayError(blank)).toBe('The relay rejected the request as invalid.');
+    expect(describeRelayError(blank)).toBe('The server rejected the request as invalid.');
   });
 
   it('produces a distinct message per error code', () => {
