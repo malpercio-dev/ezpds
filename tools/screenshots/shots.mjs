@@ -76,9 +76,9 @@ const WALLET_SHOTS = [
       // heading before it reaches the button.
       { click: 'button:has-text("Connect")' },
     ],
-    waitForText: "This server can't create identities",
+    waitForText: "This host can't create identities",
     caption:
-      'Pointed at a PDS that does not run the create ceremony, the flow says so up front and offers import instead.',
+      'Pointed at a host that can’t create identities, the flow says so up front and offers import instead.',
     rareState: true,
   },
   {
@@ -102,7 +102,7 @@ const WALLET_SHOTS = [
     steps: [{ click: 'button.card' }, { clickText: 'Manage identity' }, { clickText: 'DID document' }],
     waitForText: 'Verification keys',
     caption:
-      'An identity’s DID document, decoded — all three rotation keys (device, recovery, PDS).',
+      'An identity’s DID document, decoded — all three keys that can change it (device, recovery, and your host’s).',
   },
   {
     out: 'home-rekey',
@@ -163,7 +163,7 @@ const WALLET_SHOTS = [
     ],
     waitForText: 'Back up posts now',
     caption:
-      'Backing up your posts: an integrity-checked snapshot of your repository — every post, like, follow, and profile edit — held in your iCloud Drive.',
+      'Backing up your posts: an integrity-checked snapshot of your posts and data — every post, like, follow, and profile edit — held in your iCloud Drive.',
   },
   {
     out: 'agents',
@@ -177,12 +177,12 @@ const WALLET_SHOTS = [
     steps: [
       { click: 'button.card' },
       { clickText: 'My agents' },
-      { clickText: 'Server-requested' },
+      { clickText: 'Host-requested' },
       { clickText: 'More permissions available' },
     ],
-    waitForText: 'everything your server allows',
+    waitForText: 'everything your account host allows',
     caption:
-      'Approving more permissions for an agent: the whole set your server allows, with each new one marked.',
+      'Approving more permissions for an agent: the whole set your host allows, with each new one marked.',
   },
   {
     out: 'agent-suspended',
@@ -191,7 +191,7 @@ const WALLET_SHOTS = [
     steps: [
       { click: 'button.card' },
       { clickText: 'My agents' },
-      { clickText: 'Server-requested' },
+      { clickText: 'Host-requested' },
       { click: 'details.disclosure summary' },
       { scrollTo: 'details.disclosure' },
     ],
@@ -222,7 +222,7 @@ const WALLET_SHOTS = [
     scenario: 'recover-sovereign',
     steps: [
       { clickText: 'I lost access to my wallet' },
-      { fill: ['[aria-label="Handle or DID"]', 'alice.harness.pds.local'] },
+      { fill: ['[aria-label="Handle"]', 'alice.harness.pds.local'] },
       { clickText: 'Find my identity' },
     ],
     waitForText: 'Found on this device',
@@ -234,25 +234,25 @@ const WALLET_SHOTS = [
     scenario: 'recover-sovereign',
     steps: [
       { clickText: 'I lost access to my wallet' },
-      { fill: ['[aria-label="Handle or DID"]', 'alice.harness.pds.local'] },
+      { fill: ['[aria-label="Handle"]', 'alice.harness.pds.local'] },
       { clickText: 'Find my identity' },
       { waitForText: 'Found on this device' },
       { clickText: 'Continue' },
     ],
     waitForText: '1 of 2 shares collected',
     caption:
-      'Collecting two of the three backup shares: request the server’s escrow share, or enter a saved one.',
+      'Collecting two of the three backup shares: ask your host for its share, or enter a saved one.',
   },
   {
     out: 'recover-escrow-pending',
     scenario: 'recover-pending-delay',
     steps: [
       { clickText: 'I lost access to my wallet' },
-      { fill: ['[aria-label="Handle or DID"]', 'alice.harness.pds.local'] },
+      { fill: ['[aria-label="Handle"]', 'alice.harness.pds.local'] },
       { clickText: 'Find my identity' },
       { waitForText: 'Found on this device' },
       { clickText: 'Continue' },
-      { clickText: 'Request escrow share' },
+      { clickText: 'Ask your host for its share' },
       { clickText: 'Email me a code' },
       { fill: ['[aria-label="Escrow release code"]', '731942'] },
       { clickText: 'Unlock the share' },

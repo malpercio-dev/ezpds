@@ -43,7 +43,7 @@
       <p class="vestibule-t">These tools change how your identity works underneath</p>
       <p class="vestibule-s">
         They act on the protocol itself — the keys that prove the identity is yours, the
-        server it points at, whether it exists at all. You rarely need them, and each one
+        host it points at, whether it exists at all. You rarely need them, and each one
         shows the exact change it will sign and asks you to confirm before anything happens.
       </p>
     </div>
@@ -65,7 +65,7 @@
     {#if onrotatekey}
       <NavRow
         title="Rotate repo signing key"
-        subtitle="Replace the key your server uses to sign your posts"
+        subtitle="Replace the key your account host uses to sign your posts"
         onclick={onrotatekey}
       >
         {#snippet icon()}
@@ -77,7 +77,7 @@
     {#if onrepairendpoint}
       <NavRow
         title="Repair hosting endpoint"
-        subtitle="For when your server changed address and clients can no longer find you"
+        subtitle="For when your account host changed address and clients can no longer find you"
         onclick={onrepairendpoint}
       >
         {#snippet icon()}
@@ -89,7 +89,7 @@
     {#if onupdateforspaces}
       <NavRow
         title="Update identity for Spaces"
-        subtitle="List your server’s Spaces key so apps can check records in your spaces"
+        subtitle="List your host’s Spaces key so apps can check records in your spaces"
         onclick={onupdateforspaces}
       >
         {#snippet icon()}
@@ -101,7 +101,7 @@
     <NavRow
       tone="critical"
       title="Remove identity…"
-      subtitle="Delete the account on your server and retire the identity. This cannot be undone."
+      subtitle="Delete your account from your host and retire the identity. This cannot be undone."
       onclick={onremove}
     >
       {#snippet icon()}

@@ -37,7 +37,7 @@
   type LegState = 'pending' | 'active' | 'done' | 'failed';
 
   const LEGS: { id: LegId; label: string }[] = [
-    { id: 'enroll', label: 'Enroll a recovery signing key' },
+    { id: 'enroll', label: 'Add a recovery key' },
     { id: 'propagate', label: 'Wait for the directory to publish it' },
     { id: 'account', label: 'Create destination account' },
     { id: 'repo', label: 'Restore posts from backup' },
@@ -111,17 +111,17 @@
         case 'GUARD_REJECTED':
           return 'A safety check refused to sign this change. Nothing was published.';
         case 'KEY_NOT_ENROLLED':
-          return 'The recovery signing key is missing. Restart the recovery.';
+          return 'The recovery key is missing. Restart the recovery.';
         case 'PLC_DIRECTORY_ERROR':
           return 'The public record rejected the request. Try again in a moment.';
         case 'RATE_LIMITED':
           return 'The public record is busy right now. Wait a moment and try again.';
         case 'SERVICE_AUTH_FAILED':
-          return "Couldn't authorize with the destination server.";
+          return "Couldn't authorize with the new host.";
         case 'ACCOUNT_CREATION_FAILED':
-          return "Couldn't create the account on the destination server.";
+          return "Couldn't create the account on the new host.";
         case 'DESTINATION_CONFLICT':
-          return 'The destination server already has an account that conflicts with this identity.';
+          return 'The new host already has an account that conflicts with this identity.';
         case 'BACKUP_UNAVAILABLE':
           return 'No valid backup was found on this device — the account cannot be rebuilt without one.';
         case 'REPO_TRANSFER_FAILED':
@@ -187,7 +187,7 @@
         // The enroll signs a PLC operation with the device key — gate it behind
         // user presence, like every other irreversible signing action.
         try {
-          await authenticateBiometric('Approve enrolling a recovery signing key');
+          await authenticateBiometric('Approve adding a recovery key');
         } catch {
           throw BIOMETRIC_CANCELLED;
         }
@@ -199,7 +199,7 @@
         // Keychain-held recovery signing key — a signing action, so it gets the
         // same user-presence gate as the enroll.
         try {
-          await authenticateBiometric('Approve creating the account on the new PDS');
+          await authenticateBiometric('Approve creating your account on the new host');
         } catch {
           throw BIOMETRIC_CANCELLED;
         }
@@ -260,7 +260,7 @@
     <Spinner size={40} label="Rebuilding" />
     <h1 class="title">Rebuilding your account</h1>
     <p class="subtitle">
-      Restoring from your backup — your old PDS is never contacted. Don't close the app.
+      Restoring from your backup — your old host isn't needed. Don't close the app.
     </p>
   </div>
 
@@ -283,7 +283,7 @@
         {lossManifest.length === 1 ? 'file' : 'files'} couldn't be restored
       </p>
       <p class="loss-lede">
-        These media files aren't in your backup, and the old PDS is gone — they can't be
+        These media files aren't in your backup, and your old host is gone — they can't be
         recovered. Posts that use them will show a broken image. You can continue without them.
       </p>
       <ul class="loss-list">

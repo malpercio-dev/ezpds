@@ -98,7 +98,7 @@
         case 'DESTINATION_CONFLICT':
           return { message: 'The destination account conflicts with this identity.', terminal: true };
         case 'DESTINATION_UNREACHABLE':
-          return { message: "Couldn't reach the destination server.", terminal: false };
+          return { message: "Couldn't reach the new host.", terminal: false };
         case 'ACTIVATION_FAILED':
           return { message: 'Activating your new account failed. Please try again.', terminal: false };
         case 'SOVEREIGN_LOGIN_FAILED':
@@ -108,7 +108,7 @@
         case 'DEACTIVATION_FAILED':
           return { message: 'Deactivating your old account failed. Please try again.', terminal: false };
         case 'SOURCE_AUTH_FAILED':
-          return { message: 'Your sign-in on the old server expired. Restart the move.', terminal: true };
+          return { message: 'Your sign-in on the old host expired. Restart the move.', terminal: true };
         default:
           return { message: `Something went wrong (${err.code}).`, terminal };
       }

@@ -5,31 +5,31 @@ import { describeBlobLoss, describeBlobTransferDetail } from './migration-errors
 describe('describeBlobTransferDetail', () => {
   it('attributes a fetch failure to the source (previous) server', () => {
     expect(describeBlobTransferDetail('failed to fetch blob bafkreiabc123: XRPC 500')).toBe(
-      "Your previous server couldn't provide bafkreiabc123: XRPC 500",
+      "Your previous host couldn't provide bafkreiabc123: XRPC 500",
     );
   });
 
   it('attributes an upload failure to the destination (new) server', () => {
     expect(describeBlobTransferDetail('failed to upload blob bafkreiabc123: XRPC 413')).toBe(
-      'Your new server refused bafkreiabc123: XRPC 413',
+      'Your new host refused bafkreiabc123: XRPC 413',
     );
   });
 
   it('handles the harness-check message verbatim', () => {
     expect(describeBlobTransferDetail('failed to fetch blob bafkrei…: XRPC 500')).toBe(
-      "Your previous server couldn't provide bafkrei…: XRPC 500",
+      "Your previous host couldn't provide bafkrei…: XRPC 500",
     );
   });
 
   it('preserves a multi-part reason after the colon', () => {
     expect(
       describeBlobTransferDetail('failed to upload blob bafkreixyz: connection reset: timed out'),
-    ).toBe('Your new server refused bafkreixyz: connection reset: timed out');
+    ).toBe('Your new host refused bafkreixyz: connection reset: timed out');
   });
 
   it('trims surrounding whitespace', () => {
     expect(describeBlobTransferDetail('  failed to fetch blob bafkreiabc: XRPC 500  ')).toBe(
-      "Your previous server couldn't provide bafkreiabc: XRPC 500",
+      "Your previous host couldn't provide bafkreiabc: XRPC 500",
     );
   });
 
@@ -52,19 +52,19 @@ describe('describeBlobLoss', () => {
 
   it('attributes a source-side loss to the previous server', () => {
     expect(describeBlobLoss(loss({ direction: 'source', reason: 'XRPC 500' }))).toBe(
-      'Your previous server could not provide it: XRPC 500',
+      'Your previous host could not provide it: XRPC 500',
     );
   });
 
   it('attributes a destination-side loss to the new server', () => {
     expect(describeBlobLoss(loss({ direction: 'destination', reason: 'rejected' }))).toBe(
-      'Your new server refused it: rejected',
+      'Your new host refused it: rejected',
     );
   });
 
   it('omits the reason clause when the reason is empty', () => {
     expect(describeBlobLoss(loss({ direction: 'source', reason: '   ' }))).toBe(
-      'Your previous server could not provide it',
+      'Your previous host could not provide it',
     );
   });
 });

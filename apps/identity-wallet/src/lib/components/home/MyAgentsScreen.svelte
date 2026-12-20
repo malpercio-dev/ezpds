@@ -82,7 +82,7 @@
       case 'NOT_AUTHENTICATED':
         return 'Your session for this identity has expired. Unlock it and try again.';
       case 'NETWORK_ERROR':
-        return 'Couldn’t reach the server. Check your connection.';
+        return 'Couldn’t reach your account host. Check your connection.';
       default:
         return 'Could not load your agents. Please try again.';
     }

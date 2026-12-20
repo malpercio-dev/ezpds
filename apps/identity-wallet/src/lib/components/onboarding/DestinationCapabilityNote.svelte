@@ -37,19 +37,19 @@
   <div class="note">
     {#if hasPdsCapability(capabilities, 'sovereignSessions')}
       <p class="note-text">
-        This server supports passwordless sign-in. After the move you'll unlock this identity
+        This host supports passwordless sign-in. After the move you'll unlock this identity
         with Face ID — no password to remember or lose.
       </p>
     {:else}
       <p class="note-text">
-        This server uses standard sign-in. After the move you'll unlock this identity with its
+        This host uses standard sign-in. After the move you'll unlock this identity with its
         account password. Everything else — your keys, monitoring, and backups — works the same.
       </p>
     {/if}
     {#if hasPdsCapability(capabilities, 'escrow')}
       <p class="note-text">
         It can also hold one of your encrypted recovery shares, so a lost device is recoverable
-        with the server's help as well as on your own.
+        with the host's help as well as on your own.
       </p>
     {/if}
   </div>

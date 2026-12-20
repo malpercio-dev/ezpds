@@ -42,11 +42,11 @@
     const err = raw as EndpointRepairError;
     switch (err.code) {
       case 'INVALID_ENDPOINT':
-        return 'Enter the server’s address as a plain https origin, like https://pds.example.org.';
+        return 'Enter the host’s address as a plain https origin, like https://pds.example.org.';
       case 'DESTINATION_UNREACHABLE':
-        return 'Couldn’t reach that server. Check the address and your connection.';
+        return 'Couldn’t reach that host. Check the address and your connection.';
       case 'DESTINATION_NOT_HOSTING':
-        return 'That server answered, but it doesn’t host this identity. Check the address.';
+        return 'That host answered, but it doesn’t have this identity. Check the address.';
       case 'WALLET_NOT_AUTHORIZED':
         return 'This wallet isn’t authorized to repair this identity’s endpoint.';
       case 'GUARD_REJECTED':
@@ -102,7 +102,7 @@
     <ScreenHeader title="Repair hosting endpoint" onback={onback} backLabel="Back to identity" />
 
     <p class="explain u-body-copy">
-      If your hosting server moved to a new address, your identity record still points at
+      If your account host moved to a new address, your identity record still points at
       the old one, so apps can’t find your account. This signs an update with your device
       key pointing it at the new address — nothing else about your identity changes.
     </p>
@@ -114,7 +114,7 @@
     {#if phase.kind === 'working'}
       <div class="center">
         <Spinner size={28} label="Repairing your hosting endpoint" />
-        <p class="hint">Checking the new server, signing, and publishing…</p>
+        <p class="hint">Checking the new host, signing, and publishing…</p>
       </div>
     {:else}
       <div class="form">
@@ -126,11 +126,11 @@
           autocapitalize="none"
           autocorrect="off"
           spellcheck={false}
-          aria-label="New server address"
+          aria-label="New host address"
           error={phase.kind === 'ready' ? phase.error : undefined}
         />
         <p class="hint">
-          The new server must already host this account — that’s verified before anything
+          The new host must already have this account — that’s verified before anything
           is signed.
         </p>
         <Button disabled={!looksValid} onclick={submit}>Repair endpoint</Button>

@@ -51,7 +51,7 @@
   <div class="options">
     <NavRow
       title="Starting fresh"
-      subtitle="Make a brand-new identity on a server you choose"
+      subtitle="Make a new identity with an account host you choose"
       onclick={onfresh}
     >
       {#snippet icon()}
@@ -61,7 +61,7 @@
 
     <NavRow
       title="I have an account somewhere"
-      subtitle="Hold the keys to a Bluesky or ATProto account you already use"
+      subtitle="Take charge of a Bluesky account (or similar) you already have"
       onclick={onexisting}
     >
       {#snippet icon()}
@@ -80,7 +80,7 @@
     </NavRow>
 
     <NavRow
-      title="My server is gone"
+      title="My account host shut down"
       subtitle="Your host disappeared and you need the identity somewhere else"
       onclick={onservergone}
     >

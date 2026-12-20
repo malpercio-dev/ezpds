@@ -197,7 +197,7 @@ describe('summarize', () => {
     const pending = summarize(rows, history(), NOW, true);
     expect(pending.verified).toBe(false);
     expect(pending.headline).toBe('Checking the public record');
-    expect(pending.detail).toBe('Asking plc.directory about each identity now');
+    expect(pending.detail).toBe('Checking the public directory for each identity now');
 
     // Same rows, but a sweep has answered: now it is a failure, and says so.
     expect(summarize(rows, history(), NOW, false).headline).toBe('Not fully checked');

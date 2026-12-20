@@ -78,7 +78,7 @@
       // they have no way to tell apart from a true one, so it surfaces as a retryable
       // error instead of the steer.
       if (!capabilities.reached) {
-        error = "Could not check what this server supports. Check the URL and try again.";
+        error = "Could not check what this host supports. Check the address and try again.";
         return;
       }
 
@@ -92,9 +92,9 @@
       if (err.code === 'INVALID_URL') {
         error = 'Invalid URL — must start with http:// or https://';
       } else if (err.code === 'KEYCHAIN_ERROR') {
-        error = 'Could not save the server URL. Please try again.';
+        error = 'Could not save the host address. Please try again.';
       } else {
-        error = 'Could not reach the server. Check the URL and try again.';
+        error = 'Could not reach that host. Check the address and try again.';
       }
     } finally {
       loading = false;
@@ -105,7 +105,7 @@
 <OnboardingShell
   {onback}
   title="Connect to Custos"
-  subtitle="Your wallet connects to a server to create your identity. Use the default, or enter the address of your own."
+  subtitle="Your identity needs an account host: your home on the network, which stores your posts and keeps you reachable. Use ours, or enter another host’s address."
 >
   <TextField
     bind:value={url}
@@ -117,7 +117,7 @@
     autocorrect="off"
     autocapitalize="off"
     spellcheck={false}
-    aria-label="Server URL"
+    aria-label="Host address"
     {error}
   />
   {#if loading}

@@ -52,7 +52,7 @@
       case 'WALLET_NOT_AUTHORIZED':
         return 'This wallet isn’t the root key holder for this identity.';
       case 'HOST_OFFERS_ESCROW':
-        return 'This identity’s server can hold a recovery share for you — use the upgrade offered on your identity screen instead.';
+        return 'This identity’s host can hold a recovery share for you — use the upgrade offered on your identity screen instead.';
       case 'RATE_LIMITED':
         return 'Too many attempts. Please wait a moment and try again.';
       case 'GUARD_REJECTED':
