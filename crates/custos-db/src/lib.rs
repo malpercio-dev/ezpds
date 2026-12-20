@@ -2092,8 +2092,7 @@ mod tests {
             .unwrap();
         assert!(
             matches!(fetched.fetched_age_secs, Some(a) if a >= 2 * 86_400 - 1),
-            "a cached URL client must come out stale, got {:?}",
-            fetched.fetched_age_secs
+            "a cached URL client must come out stale"
         );
         for pinned in [CANONICAL_WALLET, "dev.malpercio.identitywallet"] {
             let row = oauth::get_oauth_client(&pool, pinned)

@@ -869,7 +869,7 @@ mod tests {
             .fetched_age_secs;
         assert!(
             matches!(age, Some(a) if (3599..=3601).contains(&a)),
-            "age was {age:?}"
+            "the backdated row must report about an hour"
         );
 
         upsert_oauth_client(&pool, fetched, r#"{"v":2}"#)
