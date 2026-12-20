@@ -4,9 +4,9 @@ import { describeScope, describeScopes, scopeStanding } from './agent-scopes';
 describe('describeScope', () => {
   it('describes the default agent grant profile in plain language', () => {
     // The operator default: atproto + repo create/update + any blob.
-    expect(describeScope('atproto').summary).toBe('Act as an ATProto client for your account');
+    expect(describeScope('atproto').summary).toBe('Use your account the way any app can');
     expect(describeScope('repo:*?action=create&action=update').summary).toBe(
-      'Create and edit any record in your repository'
+      'Create and edit any of your posts and data'
     );
     expect(describeScope('blob:*/*').summary).toBe('Upload files (any type)');
   });

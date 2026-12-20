@@ -99,7 +99,7 @@ function describeOutcome(status: RegistrationOutcome['status']): RegistrationHea
       return {
         level: 'quiet',
         headline: 'Registered for notifications',
-        detail: 'This identity’s server can send sealed notifications to this iPhone.',
+        detail: 'This identity’s host can send sealed notifications to this iPhone.',
         advice: null,
       };
     case 'AWAITING_APNS_TOKEN':
@@ -113,9 +113,9 @@ function describeOutcome(status: RegistrationOutcome['status']): RegistrationHea
     case 'UNSUPPORTED':
       return {
         level: 'info',
-        headline: 'This identity’s server doesn’t send notifications',
+        headline: 'This identity’s host doesn’t send notifications',
         detail:
-          'Its hosting server has no notification relay configured — ordinary for an identity hosted outside Custos.',
+          'Its account host has no notification relay configured — ordinary for an identity hosted outside Custos.',
         advice: null,
       };
   }
@@ -128,20 +128,20 @@ function describeErrorCode(code: string): RegistrationHealth {
         level: 'attention',
         headline: 'Locked — not registered for notifications',
         detail:
-          'This identity’s session needs an unlock before its server can register this iPhone, so sign-in requests and other notifications cannot reach you.',
+          'This identity’s session needs an unlock before its host can register this iPhone, so sign-in requests and other notifications cannot reach you.',
         advice: 'Open this identity and unlock it — registration then happens on its own.',
       };
     case 'NETWORK_ERROR':
       return {
         level: 'info',
-        headline: 'Couldn’t reach the server last time',
+        headline: 'Couldn’t reach your account host last time',
         detail: 'The registration attempt could not connect. It retries the next time Obsign opens.',
         advice: null,
       };
     case 'RATE_LIMITED':
       return {
         level: 'info',
-        headline: 'The server asked this device to slow down',
+        headline: 'Your account host asked this device to slow down',
         detail: 'Registration was rate limited. It retries the next time Obsign opens.',
         advice: null,
       };

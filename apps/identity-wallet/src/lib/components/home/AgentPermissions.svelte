@@ -67,13 +67,13 @@
           return 'This identity is locked. Unlock it and try again.';
         }
       case 'ACCESS_DENIED':
-        return `The server refused this. This ${noun} is no longer active.`;
+        return `Your account host refused this. This ${noun} is no longer active.`;
       case 'AGENT_NOT_FOUND':
-        return `This ${noun} is no longer on your server.`;
+        return `This ${noun} is no longer on your account host.`;
       case 'RATE_LIMITED':
         return 'Too many attempts. Please wait a moment and try again.';
       case 'NETWORK_ERROR':
-        return 'Couldn’t reach the server. Check your connection.';
+        return 'Couldn’t reach your account host. Check your connection.';
       default:
         return 'That didn’t go through. Try again.';
     }
@@ -156,9 +156,9 @@
       onback={() => (consenting = false)}
       backLabel="Back to {noun}"
     />
-    <p class="consent-h">Give this {noun} everything your server allows?</p>
+    <p class="consent-h">Give this {noun} everything your account host allows?</p>
     <p class="consent-p">
-      Your server now allows {available} more {plural(available, 'permission', 'permissions')}.
+      Your host now allows {available} more {plural(available, 'permission', 'permissions')}.
       This approves the whole set below; you can’t pick some. Only revoking the {noun} undoes it.
     </p>
     <ul class="grants u-list-reset">
@@ -187,12 +187,12 @@
     {@render plusIcon()}
     <span class="banner-body">
       <span class="banner-t">More permissions available</span>
-      <span class="banner-s">Your server allows {available} more. Tap to review.</span>
+      <span class="banner-s">Your account host allows {available} more. Tap to review.</span>
     </span>
     <span class="chev" aria-hidden="true">›</span>
   </button>
 {:else if widened}
-  <p class="done" role="status">Permissions updated. This {noun} has everything your server allows.</p>
+  <p class="done" role="status">Permissions updated. This {noun} has everything your account host allows.</p>
 {/if}
 
 <p class="section-label">Permissions</p>
@@ -207,8 +207,8 @@
   <details class="disclosure">
     <summary>{@render pauseIcon()} {suspended.length} suspended</summary>
     <p class="sub">
-      Your server no longer allows {plural(suspended.length, 'this', 'these')}, so the {noun}
-      can’t use {plural(suspended.length, 'it', 'them')}. If the server allows
+      Your account host no longer allows {plural(suspended.length, 'this', 'these')}, so the {noun}
+      can’t use {plural(suspended.length, 'it', 'them')}. If your account host allows
       {plural(suspended.length, 'it', 'them')} again, {plural(suspended.length, 'it comes', 'they come')}
       back without asking you.
     </p>

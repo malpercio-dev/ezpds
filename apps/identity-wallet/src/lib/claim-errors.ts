@@ -14,7 +14,7 @@
  * is a rate limit — a wait — not a connectivity failure.
  */
 export function formatRateLimitMessage(retryAfter: string | null): string {
-  const lead = 'Your PDS is rate limiting requests.';
+  const lead = 'Your account host is busy right now.';
   if (retryAfter == null || retryAfter.trim() === '') {
     return `${lead} Please wait a moment and try again.`;
   }
@@ -47,11 +47,11 @@ const MAX_QUOTED_SERVER_TEXT = 240;
  */
 export function formatServerErrorMessage(message: string): string {
   const trimmed = message.trim();
-  if (trimmed.length === 0) return 'Your PDS rejected the request.';
+  if (trimmed.length === 0) return 'Your account host turned this down.';
   if (trimmed.length > MAX_QUOTED_SERVER_TEXT) {
-    return `Your PDS reported: ${trimmed.slice(0, MAX_QUOTED_SERVER_TEXT)}…`;
+    return `Your account host says: ${trimmed.slice(0, MAX_QUOTED_SERVER_TEXT)}…`;
   }
-  return `Your PDS reported: ${trimmed}`;
+  return `Your account host says: ${trimmed}`;
 }
 
 /**
@@ -62,11 +62,11 @@ export function formatServerErrorMessage(message: string): string {
  */
 export function formatHandleRejection(message: string): string {
   const trimmed = message.trim();
-  if (trimmed.length === 0) return 'Your server would not accept that handle. Try another.';
+  if (trimmed.length === 0) return 'Your account host would not accept that handle. Try another.';
   if (trimmed.length > MAX_QUOTED_SERVER_TEXT) {
-    return `Your server says: ${trimmed.slice(0, MAX_QUOTED_SERVER_TEXT)}…`;
+    return `Your account host says: ${trimmed.slice(0, MAX_QUOTED_SERVER_TEXT)}…`;
   }
-  return `Your server says: ${trimmed}`;
+  return `Your account host says: ${trimmed}`;
 }
 
 /**
@@ -74,7 +74,7 @@ export function formatHandleRejection(message: string): string {
  * (ADR-0040). Its `status` is always a real server verdict, so the sentence names the server.
  */
 export function formatServerRefusal(status: number): string {
-  return `Your server refused this request (HTTP ${status}). Please try again.`;
+  return `Your account host refused this request (HTTP ${status}). Please try again.`;
 }
 
 /**

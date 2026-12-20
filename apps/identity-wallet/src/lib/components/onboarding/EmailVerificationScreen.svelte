@@ -47,10 +47,10 @@
         switch (err.code) {
           case 'INSUFFICIENT_SCOPE':
             sendError =
-              'Your PDS would not authorize the identity change for this session. Go back and sign in with your account password (an app password is not enough).';
+              'Your account host would not authorize the identity change for this session. Go back and sign in with your account password (an app password is not enough).';
             break;
           case 'UNAUTHORIZED':
-            sendError = 'Your session expired. Go back and sign in to your server again.';
+            sendError = 'Your session expired. Go back and sign in to your account host again.';
             break;
           case 'RATE_LIMITED':
             sendError = formatRateLimitMessage(err.retryAfter);

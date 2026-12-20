@@ -74,7 +74,7 @@
           wallet's PLC protections don't apply here: there is <strong>no rotation-key hierarchy</strong>,
           <strong>no public audit log to monitor</strong>, and <strong>no 72-hour recovery window</strong>.
           This identity is defended by control of its domain, so keep the domain and its
-          <code>did.json</code> secure. To move it to another PDS, edit that <code>did.json</code>
+          <code>did.json</code> secure. To move it to another host, edit that <code>did.json</code>
           yourself — there is no PLC operation to sign.
         </p>
       </div>

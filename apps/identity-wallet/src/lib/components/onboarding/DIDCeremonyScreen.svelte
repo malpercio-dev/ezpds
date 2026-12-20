@@ -82,7 +82,7 @@
         return "Custos hasn't been configured yet. Please try again later.";
       case 'PDS_KEY_FETCH_FAILED':
       case 'NETWORK_ERROR':
-        return "Couldn't reach the server. Check your connection.";
+        return "Couldn't reach your account host. Check your connection.";
       case 'SIGNING_FAILED':
         return 'Device signing failed. Please try again.';
       case 'DID_CREATION_FAILED':

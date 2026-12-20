@@ -52,8 +52,8 @@
 </script>
 
 <OnboardingShell
-  title="Your server is gone"
-  subtitle="Your identity is not your server. Which of these is true?"
+  title="Your account host shut down"
+  subtitle="Your identity doesn’t depend on your host. Which of these is true?"
   {onback}
 >
   {#if cards === null}
@@ -113,7 +113,7 @@
 
       <p class="foot">
         Recovery needs two of your three backup shares. It talks only to the public identity
-        directory, so it does not need your old server to be alive.
+        directory, so it does not need your old host to be alive.
       </p>
     </div>
   {/if}

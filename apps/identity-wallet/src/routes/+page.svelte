@@ -634,7 +634,7 @@
       if (isCodedError(raw)) {
         handleError(raw as CreateAccountError);
       } else {
-        errors.handle = "Couldn't reach the server. Check your connection.";
+        errors.handle = "Couldn't reach your account host. Check your connection.";
         step = 'handle';
       }
     }
@@ -686,7 +686,7 @@
         );
         break;
       case 'NETWORK_ERROR':
-        failToLastInputStep("Couldn't reach the server. Check your connection.");
+        failToLastInputStep("Couldn't reach your account host. Check your connection.");
         break;
       case 'UNKNOWN':
       default:
@@ -1387,7 +1387,7 @@
     <OnboardingShell
       tone="signet"
       title="Recovery key added"
-      subtitle="Your identity now has a recovery key, and all three shares are in your hands. Any two of them restore it — no server has to help."
+      subtitle="Your identity now has a recovery key, and all three shares are in your hands. Any two of them restore it — no host has to help."
     >
       {#snippet icon()}
         <SealEmblem>
@@ -1489,8 +1489,8 @@
     <SuccessScreen
       result={migrationResult!}
       title="Migration complete"
-      subtitle="Your identity now lives on its new server. Your identifier hasn't changed."
-      pdsLabel="New PDS"
+      subtitle="Your identity now lives on its new host. Your identifier hasn't changed."
+      pdsLabel="New host"
       destPdsLabel={migrationDestPds}
       ondone={() => goTo('home')}
     />

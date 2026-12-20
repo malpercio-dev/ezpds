@@ -103,16 +103,16 @@
       case 'INVALID_HANDLE':
         return 'The handle format is invalid. Please go back and choose another.';
       case 'DNS_ERROR':
-        return 'Handle registered, but DNS setup failed. Please contact support.';
+        return 'Your handle is saved but not working yet. Contact whoever runs your host.';
       case 'NO_DOMAINS':
-        return 'Custos has no handle domains configured. Please contact support.';
+        return 'This host isn’t offering handles right now. Contact whoever runs it.';
       case 'SESSION_EXPIRED':
         return 'Your session has expired. Please sign in again to continue.';
       case 'KEYCHAIN_ERROR':
         return "Couldn't read your credentials. Please restart the app and try again.";
       case 'NETWORK_ERROR':
       default:
-        return "Couldn't reach the server. Check your connection.";
+        return "Couldn't reach your account host. Check your connection.";
     }
   }
 

@@ -25,13 +25,13 @@ export function describeBlobTransferDetail(message: string): string {
   const fetchMatch = FETCH_BLOB_PATTERN.exec(trimmed);
   if (fetchMatch) {
     const [, cid, reason] = fetchMatch;
-    return `Your previous server couldn't provide ${cid}: ${reason}`;
+    return `Your previous host couldn't provide ${cid}: ${reason}`;
   }
 
   const uploadMatch = UPLOAD_BLOB_PATTERN.exec(trimmed);
   if (uploadMatch) {
     const [, cid, reason] = uploadMatch;
-    return `Your new server refused ${cid}: ${reason}`;
+    return `Your new host refused ${cid}: ${reason}`;
   }
 
   return trimmed;
@@ -45,8 +45,8 @@ export function describeBlobTransferDetail(message: string): string {
 export function describeBlobLoss(loss: BlobLoss): string {
   const side =
     loss.direction === 'source'
-      ? 'Your previous server could not provide it'
-      : 'Your new server refused it';
+      ? 'Your previous host could not provide it'
+      : 'Your new host refused it';
   const reason = loss.reason.trim();
   return reason.length > 0 ? `${side}: ${reason}` : side;
 }

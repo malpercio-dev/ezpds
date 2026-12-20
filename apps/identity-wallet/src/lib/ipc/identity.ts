@@ -85,7 +85,7 @@ export type SovereignLoginError =
  * reaches neither Rust signing code nor the network.
  */
 export const sovereignLogin = async (did: string): Promise<SovereignLoginResult> => {
-  await authenticateBiometric('Sign in to your identity’s hosting server');
+  await authenticateBiometric('Sign in to your identity’s account host');
   return invoke('sovereign_login', { did });
 };
 

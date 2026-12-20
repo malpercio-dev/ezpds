@@ -118,20 +118,20 @@
         };
       case 'APPROVAL_REJECTED':
         return {
-          title: 'Your server rejected the approval',
+          title: 'Your account host rejected the approval',
           body: 'The signature could not be verified against your identity’s current keys. Nothing was granted.',
         };
       case 'RATE_LIMITED':
         return {
           title: 'Too many attempts',
-          body: 'Your server paused sign-in checks for a few minutes. Wait, then try again.',
+          body: 'Your account host paused sign-in checks for a few minutes. Wait, then try again.',
         };
       case 'DEVICE_KEY_UNUSABLE':
         return { title: 'This device can’t sign for this identity', body: DEVICE_KEY_UNUSABLE_MESSAGE };
       default:
         return {
           title: 'Could not complete the request',
-          body: 'Your server could not record the decision. Nothing was granted — you can try again.',
+          body: 'Your account host could not record the decision. Nothing was granted — you can try again.',
         };
     }
   }
@@ -176,7 +176,7 @@
       } else if (c === 'RATE_LIMITED') {
         ceremonyError = decisionFailure(c);
       } else {
-        scanHint = 'Could not reach your server. Check your connection and try again.';
+        scanHint = 'Could not reach your account host. Check your connection and try again.';
       }
     }
   }
@@ -207,7 +207,7 @@
       } else if (c === 'RATE_LIMITED') {
         ceremonyError = decisionFailure(c);
       } else {
-        codeError = 'Could not reach your server. Check your connection and try again.';
+        codeError = 'Could not reach your account host. Check your connection and try again.';
       }
     }
   }
@@ -250,7 +250,7 @@
       } else if (c === 'RATE_LIMITED') {
         ceremonyError = decisionFailure(c);
       } else {
-        scanHint = 'Could not reach your server. Check your connection and try again.';
+        scanHint = 'Could not reach your account host. Check your connection and try again.';
       }
     }
   }

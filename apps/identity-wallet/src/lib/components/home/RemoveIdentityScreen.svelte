@@ -175,17 +175,17 @@
         case 'SESSION_LOCKED':
           return 'This identity needs to be unlocked first.';
         case 'REQUEST_DELETE_FAILED':
-          return 'Your server couldn’t start the deletion. Nothing was removed — try again in a moment.';
+          return 'Your account host couldn’t start the deletion. Nothing was removed — try again in a moment.';
         case 'INVALID_TOKEN':
           return 'That password or confirmation code was not accepted. Check your email and try again.';
         case 'INVALID_CONFIRMATION_CODE':
           return 'That confirmation code was not accepted. Check your email and try again.';
         case 'PASSWORD_REQUIRED':
-          return 'This server needs your account password to remove an identity.';
+          return 'This host needs your account password to remove an identity.';
         case 'PROOF_SIGNING_FAILED':
           return 'This device couldn’t sign the removal authorization. Nothing was removed — try again.';
         case 'ACCOUNT_DELETE_FAILED':
-          return 'Your server couldn’t complete the deletion. The account is still there — try again.';
+          return 'Your account host couldn’t complete the deletion. The account is still there — try again.';
         case 'INVALID_AUDIT_LOG':
           return 'Couldn’t read this identity’s public history. Try again in a moment.';
         case 'TOMBSTONE_SIGNING_FAILED':
@@ -197,9 +197,9 @@
         case 'LOCAL_WIPE_FAILED':
           return 'The account was removed, but this device couldn’t finish cleaning up. Try again to clear the leftover data.';
         case 'RATE_LIMITED':
-          return 'The server is busy. Wait a moment and try again.';
+          return 'Your account host is busy. Wait a moment and try again.';
         case 'NETWORK_ERROR':
-          return 'Couldn’t reach the server. Check your connection and try again.';
+          return 'Couldn’t reach your account host. Check your connection and try again.';
         case 'DEVICE_KEY_UNUSABLE':
           return DEVICE_KEY_UNUSABLE_MESSAGE;
         default:
@@ -425,7 +425,7 @@
         <p class="hero-sub u-body-soft">This cannot be undone. Removing this identity will:</p>
       </div>
       <ul class="consequences">
-        <li><strong>Delete your account</strong> and all its data on your server.</li>
+        <li><strong>Delete your account</strong> and all its data on your account host.</li>
         {#if !isDidWeb}
           <li><strong>Retire the identity across the network</strong> — it can never be reactivated or migrated.</li>
         {/if}
@@ -519,7 +519,7 @@
           identity network-wide.
         </li>
         <li>
-          <strong>If your server published it for you</strong>, deleting the account already
+          <strong>If your account host published it for you</strong>, deleting the account already
           stopped it being served, and there is nothing left for you to do.
         </li>
       </ul>
@@ -533,7 +533,7 @@
           {alsoTombstone ? 'Retire and remove this identity' : 'Remove from this device only'}
         </h1>
         <p class="hero-sub u-body-soft">
-          Use this if this identity's account no longer exists on its server — for example it was
+          Use this if this identity's account no longer exists on its host — for example it was
           already deleted, or you migrated it elsewhere.
         </p>
       </div>
@@ -546,7 +546,7 @@
           </li>
         {:else}
           <li>
-            <strong>Does not delete a server account</strong> or retire the identity on the network.
+            <strong>Does not delete your account on a host</strong> or retire the identity on the network.
           </li>
         {/if}
       </ul>
@@ -601,7 +601,7 @@
       <Button variant="secondary" onclick={startRequest}>Continue</Button>
       <Button variant="secondary" onclick={onback}>Cancel</Button>
       <button class="link-action" onclick={startForget}>
-        This account no longer exists on its server
+        This account no longer exists on its host
       </button>
     {:else if phase === 'confirm'}
       <button
@@ -621,7 +621,7 @@
       <p class="hint">Press and hold — this can't be undone</p>
       <Button variant="secondary" onclick={onback}>Cancel</Button>
       <button class="link-action" onclick={startForget}>
-        This account no longer exists on its server
+        This account no longer exists on its host
       </button>
     {:else if phase === 'tombstone_retry'}
       <Button onclick={retryTombstone}>Retry</Button>

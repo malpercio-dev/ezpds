@@ -8,12 +8,12 @@ export const AGENT_STATUS: Record<AgentSummary['status'], { label: string; hint:
 };
 
 export const AGENT_EVENT_LABELS: Record<AgentAuditEvent['eventType'], string> = {
-  registered: 'Registered with your server',
+  registered: 'Registered with your account host',
   claim_initiated: 'Asked for your approval',
   claim_confirmed: 'You approved access',
   claim_expired: 'Approval request expired',
   token_exchanged: 'Signed in',
-  repo_write: 'Wrote to your repository',
+  repo_write: 'Posted or changed data',
   blob_upload: 'Uploaded a file',
   revoked: 'Access revoked',
   assertion_reminted: 'You renewed its credential',
@@ -21,7 +21,7 @@ export const AGENT_EVENT_LABELS: Record<AgentAuditEvent['eventType'], string> = 
 };
 
 export const AGENT_TYPE_LABELS: Record<AgentSummary['registrationType'], string> = {
-  service_auth: 'Server-requested',
+  service_auth: 'Host-requested',
   identity_assertion: 'Identity-provider vouched',
   anonymous: 'Self-registered',
   connector: 'MCP connector',

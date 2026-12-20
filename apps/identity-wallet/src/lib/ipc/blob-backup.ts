@@ -151,6 +151,6 @@ export const runBlobBackup = (did: string): Promise<BlobBackupRunReport> =>
  * into the account, so cancellation must reach neither Rust nor the network.
  */
 export const restoreBlobBackup = async (did: string): Promise<BlobRestoreReport> => {
-  await authenticateBiometric('Restore your backed-up media to your server');
+  await authenticateBiometric('Restore your backed-up media to your account host');
   return invoke('restore_blob_backup', { did });
 };
