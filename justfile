@@ -311,6 +311,36 @@ oauth-conformance-test:
 # forgotten in the other was a silent gap.
 checks: fmt-check lock-check bruno-check docs-check lexgen-check changelog-check changelog-test font-check cap-check px-check capability-docs-check ticket-ref-check raw-did-check adr-ref-check plan-status-check workspace-dep-check runbook-parity-check gc-guard-check ios-paths-check swift-rs-check ios-template-check bundle-identity-check
 
+# The CI gate scoped to what changed since BASE: every repo-wide check (`just checks`, ~40s),
+# then clippy and the tests for only the packages scripts/changed-packages.sh reports (the touched
+# members plus everything that depends on them), plus wasm-check when obsign-core is among them.
+# A fast pre-push answer for an agent or a human; `just ci-pds` (and CI) still run everything.
+check-changed base="origin/main": checks
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mapfile -t pkgs < <(scripts/changed-packages.sh {{base}})
+    if [ "${#pkgs[@]}" -eq 0 ]; then
+      echo "✓ no Rust package changed since {{base}}; repo-wide checks passed"
+      exit 0
+    fi
+    echo "Changed packages and their dependents: ${pkgs[*]}"
+    args=()
+    for p in "${pkgs[@]}"; do args+=(-p "$p"); done
+    cargo clippy "${args[@]}" --all-targets -- -D warnings
+    if printf '%s\n' "${pkgs[@]}" | grep -qx obsign-core; then just wasm-check; fi
+    cargo nextest run "${args[@]}"
+    cargo test --doc "${args[@]}"
+
+# Only the tests of the packages changed since BASE and their dependents (no lint, no checks).
+test-changed base="origin/main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mapfile -t pkgs < <(scripts/changed-packages.sh {{base}})
+    if [ "${#pkgs[@]}" -eq 0 ]; then echo "✓ no Rust package changed since {{base}}"; exit 0; fi
+    args=()
+    for p in "${pkgs[@]}"; do args+=(-p "$p"); done
+    cargo nextest run "${args[@]}"
+
 # Prove obsign-core is platform-free (ADR-0039): a target with no OS and no Apple SDK compiles it
 # or fails on the first `cfg(target_os)` branch, Apple crate, or OS-only tokio feature. With
 # `test-support`, so the in-memory `KeyStore` and the fakes a shell-less core runs over are in.
