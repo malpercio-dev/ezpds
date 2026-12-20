@@ -36,7 +36,7 @@ A realistic Bluesky-client request (full Bluesky app access, chat, files, email,
 - **Danger needs an acknowledgment.** Identity, account, full-access and broad-space grants need an explicit "I understand" before Approve, as in the reference.
 - **No trusted-client list.** Nobody maintains a list that grows with the atmosphere. Instead, `client_name` is clamped and always shown with the verified host ("from plyr.fm"). An optional operator config entry can come later if anyone asks for it.
 - **Permissions go above the wallet QR block.**
-- **Proposed: ask for the account first.** If the request carries a `login_hint`, or once the user answers "Which account?", the page shows only the path that account can use: wallet approval for a passwordless account, the password field for a password account. An unknown handle gets the same next step as a known one, so the page doesn't reveal which accounts exist. Pending Jake's OK.
+- **Ask for the account first.** If the request carries a `login_hint`, or once the user answers "Which account?", the page shows only the path that account can use: wallet approval for a passwordless account, the password field for a password account. An unknown handle gets the same next step as a known one, so the page doesn't reveal which accounts exist. Agreed: use `login_hint` whenever the client sends one.
 
 ## Suggested PR slicing
 
