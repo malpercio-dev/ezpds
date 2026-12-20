@@ -12,7 +12,7 @@ export default defineConfig({
     starlight({
       title: 'Obsign & Custos Docs',
       description:
-        'Documentation for Obsign (holding and defending your identity) and Custos (running a relay). Two audience-scoped surfaces, one search.',
+        'Documentation for Obsign (holding and defending your identity) and Custos (running a server). Two audience-scoped surfaces, one search.',
       // Two audience-scoped surfaces, each in its own design register. The
       // Custos register is scoped to `operator/*` by the PageFrame override.
       components: {
@@ -48,7 +48,7 @@ export default defineConfig({
           label: 'Running Custos',
           items: [
             { label: 'Overview', slug: 'operator' },
-            { label: 'Running a relay', slug: 'operator/running-a-relay' },
+            { label: 'Running a server', slug: 'operator/running-a-relay' },
             { label: 'Console screens', slug: 'operator/screens' },
             { label: 'Configuration', slug: 'operator/configuration' },
             { label: 'Capabilities', slug: 'operator/capabilities' },

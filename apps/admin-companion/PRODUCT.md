@@ -1,7 +1,7 @@
 # Product
 
 > Scope: this file describes the **admin-companion** mobile app (`apps/admin-companion/`),
-> the operator-facing iOS admin tool for an ezpds relay. It is the design source-of-truth that
+> the operator-facing iOS admin tool for an ezpds server. It is the design source-of-truth that
 > every `/impeccable` command targeting this app reads. It is a **separate product** from the
 > identity-wallet (Obsign, `apps/identity-wallet/PRODUCT.md`) and deliberately speaks a different
 > design language, because its audience and its job are different.
@@ -14,28 +14,28 @@ product
 
 ## Users
 
-The **operator** who self-hosts an ezpds relay — and, today, administers it from a terminal with `curl`, the Bruno collection, or an SSH session into the box. They are technical: they know what a bearer token, an HTTP status code, a `did:key`, and a P-256 signature are, and they would rather read exact output than be walked through a friendly flow. This is the person who set the relay up; they are not anxious about it, they are *in command* of it.
+The **operator** who self-hosts an ezpds server — and, today, administers it from a terminal with `curl`, the Bruno collection, or an SSH session into the box. They are technical: they know what a bearer token, an HTTP status code, a `did:key`, and a P-256 signature are, and they would rather read exact output than be walked through a friendly flow. This is the person who set the server up; they are not anxious about it, they are *in command* of it.
 
 They reach for this app in two modes, both confident and time-conscious:
-1. **On-the-go admin (frequent, fast, low-drama).** Mint and hand someone an account claim code during a demo or a hallway conversation; check who's paired; glance at relay state — the things they'd normally SSH in for, done from a pocket in seconds.
+1. **On-the-go admin (frequent, fast, low-drama).** Mint and hand someone an account claim code during a demo or a hallway conversation; check who's paired; glance at server state — the things they'd normally SSH in for, done from a pocket in seconds.
 2. **Loss response (rare, deliberate, not panicked).** A phone is lost or retired. The operator revokes that device from another paired device or the laptop, and confirms it can no longer act. Composed cleanup, not an alarm.
 
-**Job to be done:** *"Let me run my relay from my pocket — do the admin action I'd normally open a terminal for, fast and unambiguously — and trust that this device can never become a liability if I lose it."*
+**Job to be done:** *"Let me run my server from my pocket — do the admin action I'd normally open a terminal for, fast and unambiguously — and trust that this device can never become a liability if I lose it."*
 
 This audience is the deliberate inverse of Obsign's. Obsign serves a possibly-non-technical person in a high-adrenaline attack; this serves a technical person in calm command. The wallet hides the machinery behind plain human stakes; this app **shows** the machinery, because the machinery is the operator's native language.
 
 ## Product Purpose
 
-A mobile (iOS) **operator console** for an ezpds relay. It lets the person hosting the relay:
+A mobile (iOS) **operator console** for an ezpds server. It lets the person hosting the server:
 - **Generate and share account claim codes** on demand — the demo-lifesaver that motivated the app.
-- **Enroll this device** as an authorized admin via QR pairing bootstrapped by the relay's master admin token.
+- **Enroll this device** as an authorized admin via QR pairing bootstrapped by the server's master admin token.
 - **Manage paired admin devices** — list them with their status, and revoke any one (the lost-phone case) without needing the phone itself.
 
-Authentication is per-device and key-based: each phone holds a P-256 key in the Secure Enclave and **signs every request**, so there is no replayable admin secret sitting on the device. The relay's existing static master token stays as the root of trust and break-glass path.
+Authentication is per-device and key-based: each phone holds a P-256 key in the Secure Enclave and **signs every request**, so there is no replayable admin secret sitting on the device. The server's existing static master token stays as the root of trust and break-glass path.
 
-It exists because relay administration today requires a laptop and a terminal — fine at a desk, useless in the moment you're standing in front of someone who needs a claim code. This app puts the narrow, high-value slice of operator actions where the operator actually is.
+It exists because server administration today requires a laptop and a terminal — fine at a desk, useless in the moment you're standing in front of someone who needs a claim code. This app puts the narrow, high-value slice of operator actions where the operator actually is.
 
-**Success looks like:** an operator pulls out their phone mid-conversation, mints a claim code, and shares it before the other person has finished asking — and never once worries that the phone in their pocket is a way into their relay. Failure is an admin tool so fiddly the operator goes back to SSH, or one whose security model makes a lost phone a breach.
+**Success looks like:** an operator pulls out their phone mid-conversation, mints a claim code, and shares it before the other person has finished asking — and never once worries that the phone in their pocket is a way into their server. Failure is an admin tool so fiddly the operator goes back to SSH, or one whose security model makes a lost phone a breach.
 
 ## Brand Personality
 

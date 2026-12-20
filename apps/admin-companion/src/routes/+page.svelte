@@ -221,7 +221,7 @@
     <section class="panel" aria-label="Not paired">
       <StatusChip status="pending" label="not paired" />
       <p class="note">
-        This device isn't paired with a relay yet. Pair it to mint account claim codes from
+        This device isn't paired with a server yet. Pair it to mint account claim codes from
         your phone.
       </p>
     </section>

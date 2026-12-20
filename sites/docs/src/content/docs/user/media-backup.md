@@ -1,12 +1,12 @@
 ---
 title: Backing up your content
-description: Keep your own verified copy of your posts and media in iCloud — the one backup that survives your server failing.
+description: Keep your own verified copy of your posts and media in iCloud — the one backup that survives your account host failing.
 ---
 
-Your server holds two kinds of thing for you: your **posts** (the records:
+Your account host holds two kinds of thing for you: your **posts** (the records:
 every post, like, follow, and profile edit) and your **media** (the photos and
 video attached to them, plus your avatar and banner). Obsign can keep a second
-copy of both, held by **you** in your own iCloud Drive, so a server that loses
+copy of both, held by **you** in your own iCloud Drive, so a host that loses
 them, or goes away entirely, isn't the end of the story.
 
 Both backups are opt-in, per identity, and live side by side on the
@@ -21,14 +21,14 @@ both.
 
 ## Why hold your own copy
 
-Your server already backs its data up off-box (operators can read how in
+Your account host already backs its data up off-box (operators can read how in
 [Backups &amp; restore](/operator/backups/)). That protects you if a *file*
-goes bad. It does not protect you if the *server itself* goes away: a host
+goes bad. It does not protect you if the *host itself* goes away: a host
 that shuts down, a volume lost with no restore point, an operator you no
 longer trust.
 
 A backup you hold is the layer underneath all of that. It lives in your iCloud
-Drive, so it survives the server entirely. And because your posts reference
+Drive, so it survives your account host entirely. And because your posts reference
 media by **content address** — a hash of the bytes themselves — your copy is
 either exactly the file the post points at or it isn't. There is no "close
 enough."
@@ -66,10 +66,10 @@ Settings lets you:
 - restrict them to **while charging**, or
 - **skip cellular data**, so top-ups wait for Wi-Fi.
 
-## Restoring to your server
+## Restoring to your account host
 
-If your server loses the originals, open the identity and choose **Restore to
-server**. Obsign uploads your mirrored files back **byte-for-byte**. Media is
+If your account host loses the originals, open the identity and choose **Restore to
+host**. Obsign uploads your mirrored files back **byte-for-byte**. Media is
 content-addressed, so the restored files carry the same addresses they had
 before, and every post keeps pointing at the same media. Nothing in your posts
 is rewritten.
@@ -88,17 +88,17 @@ it.
 ## During a migration
 
 Your media backup also protects a **move**. When you
-[migrate your identity](/user/migration/) away from a server that has already
+[migrate your identity](/user/migration/) away from a host that has already
 lost some of your media, that media would normally be left behind. If you've
 backed it up, Obsign falls back to your own copy: it verifies the backed-up
-file still matches its content address and uploads *that* to your new server.
-The substitution is exact, so a file your old server dropped shrinks the
+file still matches its content address and uploads *that* to your new host.
+The substitution is exact, so a file your old host dropped shrinks the
 move's loss list — and ideally empties it — instead of forcing you to skip it.
 
 ## Backing up your posts
 
 Your **posts** — the records themselves — are the one part of your account
-that otherwise lives only on your server. The same **Media backup** screen has
+that otherwise lives only on your account host. The same **Media backup** screen has
 a **Back up your posts** section that mirrors a full snapshot of your
 repository into your iCloud Drive.
 
@@ -111,9 +111,9 @@ repository into your iCloud Drive.
   corrupt backup.
 - **Yours to keep and to move.** The snapshot is a standard repository export
   you can hold and inspect, so the record of what you've written stays with
-  you no matter what happens to the server that hosted it. Bringing it back is
+  you no matter what happens to the host that held it. Bringing it back is
   part of a move: the snapshot feeds a
-  [migration or recovery](/user/migration/) to a server, not a direct upload
+  [migration or recovery](/user/migration/) to a host, not a direct upload
   into your live account.
 
 Together with your media backup, this means your whole presence — what you
