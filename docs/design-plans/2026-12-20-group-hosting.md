@@ -55,7 +55,8 @@ plan used for spaces.
   group's own app spaces as stewards create them. Policies (`org.atgrp.policy`) map roles to
   read and write per space.
 - Custody: `rotationKeys = [steward keys…, Custos key]`, at most four steward keys. The founding
-  steward's key is HD-derived in Obsign under a new salt. Full rules in
+  steward's key is HD-derived in Obsign under a new salt. Every steward needs Obsign; people on
+  other PDSes can be members but not stewards. Full rules in
   [ADR-0044](../architecture/decisions/0044-group-custody-and-portability.md).
 - The repo signing key and the `#atproto_kem` key (ADR-0043) are host-held, as for any account
   this host serves.
@@ -142,57 +143,55 @@ Held in `custos-db`, never in a space:
 | Phase | Scope | Gate to start |
 |---|---|---|
 | 0. Member interop | Custos users join and post in groups hosted elsewhere. Tracked separately | None |
-| 1. Design + ADRs | This plan, ADR-0044, ADR-0045, the Linear issues below | Now |
+| 1. Design + ADRs | This plan, ADR-0044, ADR-0045, the Linear issues below | Done with this plan |
 | 2. Groups on the steward's own Custos | `custos-groups` crate, account kind, creation, same-host sign-in, roles, `act` + audit log, migration in and out, Obsign groups screen | `role`/`membership`/`invite` lexicons stable in the spec |
 | 3. Community Custos + multi-steward | OAuth client for remote stewards, extra steward keys, join requests | Spec out of beta |
 | 4. Moderation | `org.atgrp.mod.*`, per-group queue, labels, Brass Console host view | One real group on Phase 2 |
 
-## Proposed Linear issues
+## Linear issues
 
-Draft list, to be created under a new **Wave 11 (Groups)** label in project `ezpds` once agreed.
-Phase 0 issues are tracked separately.
+Created 2026-12-20 in Linear (team MM, project `ezpds`, label **Wave 12: Groups**; "Wave 11"
+was already taken by v2 In Place). Phase 0 issues are tracked separately.
 
 **Phase 2: groups on the steward's own Custos**
 
-1. Scaffold `custos-groups` feature crate, `[groups]` config and `groups` capability entry
-2. Group account kind and host-private tables migration
-3. Vendor `org.atgrp.*` lexicons and record validation for `meta`/`members` records
-4. Role engine: `effective_grant` pure function, `canAssign` checks, golden tests from the spec's examples
-5. Group creation (`prompt=create`) with ADR-0026 gating and rate limits
-6. Group sign-in for same-host stewards: consent capping, group token, `act` claim
-7. Write-time role recheck on every group-token write
-8. `act` claim on service-auth JWTs minted for a group
-9. Group audit log: write path and a members-only read method
-10. Invites, `membership`/`confirmation` handling and `leaveGroup`
-11. Obsign: group seed derivation (ADR-0044) with golden vectors
-12. Obsign: "Groups you look after" screen and create-group ceremony
-13. Group export: CAR + space archives + Custos group bundle
-14. Group import, and converting an existing `did:plc` account into a group
-15. Steward-signed PLC move to a new host, from Obsign
-16. Brass Console: groups list and group takedown
-17. Interop: run the group sign-in flow against Bluesky's group-host in the conformance suite
-18. Bruno requests and operator docs for the groups surface
+1. MM-787: Scaffold `custos-groups` feature crate, `[groups]` config and `groups` capability entry
+2. MM-788: Group account kind and host-private tables migration
+3. MM-789: Vendor `org.atgrp.*` lexicons and record validation for `meta`/`members` records
+4. MM-790: Role engine: `effective_grant` pure function, `canAssign` checks, golden tests from the spec's examples
+5. MM-791: Group creation (`prompt=create`) with ADR-0026 gating and rate limits
+6. MM-792: Group sign-in for same-host stewards: consent capping, group token, `act` claim
+7. MM-793: Write-time role recheck on every group-token write
+8. MM-794: `act` claim on service-auth JWTs minted for a group
+9. MM-795: Group audit log: write path and a members-only read method
+10. MM-796: Invites, `membership`/`confirmation` handling and `leaveGroup`
+11. MM-797: Obsign: group seed derivation (ADR-0044) with golden vectors
+12. MM-798: Obsign: "Groups you look after" screen and create-group ceremony
+13. MM-799: Group export: CAR + space archives + Custos group bundle
+14. MM-800: Group import, and converting an existing `did:plc` account into a group
+15. MM-801: Steward-signed PLC move to a new host, from Obsign
+16. MM-802: Brass Console: groups list and group takedown
+17. MM-803: Interop: run the group sign-in flow against Bluesky's group-host in the conformance suite
+18. MM-804: Bruno requests and operator docs for the groups surface
 
 **Phase 3: community Custos and multi-steward**
 
-19. Authentication-only OAuth client for remote stewards
-20. Additional steward recovery keys (up to four) and their PLC ceremony
-21. Join requests: `requestJoin`, `listJoinRequests`, `denyJoinRequest`, `cancelJoinRequest`
+19. MM-805: Authentication-only OAuth client for remote stewards
+20. MM-806: Additional steward recovery keys (up to four) and their PLC ceremony
+21. MM-807: Join requests: `requestJoin`, `listJoinRequests`, `denyJoinRequest`, `cancelJoinRequest`
 
 **Phase 4: moderation**
 
-22. `org.atgrp.mod.*` methods and per-group queue tables
-23. Obsign per-group moderation queue
-24. Brass Console host-wide moderation view
+22. MM-808: `org.atgrp.mod.*` methods and per-group queue tables
+23. MM-809: Obsign per-group moderation queue
+24. MM-810: Brass Console host-wide moderation view
 
 ## Open questions
 
-- **`act` claim shape.** RFC 8693's `{ "sub": did }` object or a bare DID string, as nel's
-  write-up suggests. Align with Tranquil before Phase 2 freezes it.
+- **`act` claim alignment.** Decided: RFC 8693's `{ "sub": did }` object. Still to do: propose
+  it to Tranquil and the community-standards working group before Phase 2 freezes it.
 - **Audit log method name.** Needs an NSID under a domain we control; no Custos-specific XRPC
   namespace exists yet.
-- **Steward with no Obsign.** A remote steward on bsky.social has no derived key to add. Phase 3
-  either accepts a pasted `did:key`, or such a group relies on the host key alone with a warning.
 - **Liability for a community host.** Group creation and group membership are separate gates;
   ADR-0026 covers only the first. Phase 3 needs an operator policy for groups admitting members
   the operator never vetted.

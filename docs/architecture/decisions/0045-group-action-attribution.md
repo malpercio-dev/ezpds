@@ -33,8 +33,12 @@ We will attribute group actions in two places and never in the records themselve
 - **`act` claim.** Every group access token Custos issues, and every service-auth JWT minted
   from a group session, carries `act: { "sub": "<member DID>" }` in the RFC 8693 shape. The
   OAuth token response for a group session includes the same `act` object as an extra member,
-  which clients that don't know it ignore. We align the shape with Tranquil before Phase 2
-  ships; the RFC 8693 object is the default because it leaves room for a nested chain.
+  which clients that don't know it ignore. The RFC 8693 object is chosen because it is a
+  published standard and can express a chain (an agent acting for a member acting for the
+  group). Nobody emits or reads an `act` claim on atproto yet, so there is no interop break
+  today; before Phase 2 ships we propose this shape to Tranquil and the community-standards
+  working group so it becomes the shared one. Readers we write accept both `act.sub` and a bare
+  DID string.
 - **Audit log.** Custos appends one entry per write, role change, membership change, and
   identity operation made for the group: time, member DID, client ID, session, method or
   collection and record key, and the resulting CID or PLC operation CID. It is host-private

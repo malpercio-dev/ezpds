@@ -43,7 +43,9 @@ children.
   the steward's recovery shares restores their key to every group they founded.
 - **Genesis.** When the founding steward's wallet is present, it signs the genesis operation,
   as for agent children. The host never holds a key that outranks a steward's.
-- **More stewards.** Each additional steward contributes a key from their own wallet. Adding or
+- **Obsign is required to be a steward.** Every steward key on a Custos-hosted group is
+  derived in Obsign. There is no host-key-only group and no pasted `did:key`.
+- **More stewards.** Each additional steward contributes a key derived in their own Obsign. Adding or
   removing one is a PLC operation signed by an existing steward key, gated by the identity
   permission in the group's roles.
 - **Moving out.** A group leaves with a steward-signed PLC operation, the repo CAR, and the
@@ -63,9 +65,12 @@ children.
   authoritative and the counter is rebuilt from it.
 - ADR-0037's deferred seed-rotation sweep now covers groups too. A true recovery-seed rotation
   leaves existing group keys on the old root until that sweep exists.
-- A steward whose account is not on Custos and who has no Obsign (a bsky.social user on a
-  community Custos) has no derived key to add. Such a group may rely on the host key alone.
-  Phase 3 decides whether to accept a pasted `did:key` or show a custody warning.
+- **Every steward of a Custos-hosted group needs Obsign.** Creating a group, and being added
+  as a steward, require a key derived in the steward's wallet. A person on bsky.social or
+  another PDS can still be a member of a Custos group, with any non-identity role, but cannot
+  hold a steward key until they have Obsign. This keeps every steward key recoverable through
+  the same share ceremony and avoids keys the host can't vouch for. A pasted `did:key` may be
+  revisited once the spec leaves beta.
 - Four steward keys is a hard ceiling from PLC's five-key limit, not a policy choice.
 - Private host state moves only between Custos instances. A group that moves to another host
   loses its join requests and moderation history there, which the spec already accepts.
@@ -81,6 +86,9 @@ children.
 - **Put the steward's device (Secure Enclave) key in `rotationKeys`.** Rejected for the reason
   ADR-0037 gives: it publishes the steward-to-group link in the public PLC audit log and adds
   nothing the derived key doesn't already give.
+- **Accept a pasted `did:key` from stewards without Obsign.** Deferred: it lets bsky.social
+  users steward a group, but the host cannot know whether that key is recoverable, and a lost
+  key leaves the group on the host key alone without anyone noticing.
 - **Wait for the spec to define recovery.** Rejected: the spec says recovery is out of scope,
   and custody decides the database schema and the genesis ceremony, both of which ship in
   Phase 2.
