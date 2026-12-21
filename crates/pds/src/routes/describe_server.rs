@@ -30,6 +30,8 @@ struct DescribeServerResponse {
     available_user_domains: Vec<String>,
     invite_code_required: bool,
     phone_verification_required: bool,
+    /// The `blobs.max_blob_size` that `uploadBlob` enforces.
+    blob_upload_limit: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     links: Option<ServerLinks>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -85,6 +87,7 @@ pub async fn describe_server(State(state): State<AppState>) -> impl IntoResponse
         available_user_domains: config.available_user_domains.clone(),
         invite_code_required: config.invite_code_required,
         phone_verification_required: false,
+        blob_upload_limit: config.blobs.max_blob_size,
         links,
         contact,
         custos: CustosExtension {
@@ -252,6 +255,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn describe_server_blob_upload_limit_from_config() {
+        let base = test_state().await;
+        let mut config = (*base.config).clone();
+        config.blobs.max_blob_size = 1234;
+        let state = AppState {
+            core: custos_core::CoreState {
+                config: Arc::new(config),
+                ..base.core
+            },
+            ..base
+        };
+
+        let json = describe(state).await;
+
+        assert_eq!(json["blobUploadLimit"], 1234);
+    }
+
+    #[tokio::test]
     async fn describe_server_omits_links_when_not_configured() {
         let response = app(test_state().await)
             .oneshot(
@@ -367,6 +388,7 @@ mod tests {
             "availableUserDomains",
             "inviteCodeRequired",
             "phoneVerificationRequired",
+            "blobUploadLimit",
         ] {
             assert!(json.get(field).is_some(), "missing lexicon field {field}");
         }
