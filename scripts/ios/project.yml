@@ -111,6 +111,11 @@ targets:
       # Compiled/validated by actool in `just <recipe>-pr-check` (`just _icon-compile`).
       - path: ../../../AppIcon.icon
         buildPhase: resources
+      # ezpds: the app's privacy manifest, tracked at apps/<app>/src-tauri/PrivacyInfo.xcprivacy
+      # (../.. from gen/apple). App Store Connect rejects an upload whose binary calls a
+      # required-reason API that no bundled manifest declares (ITMS-91053).
+      - path: ../../PrivacyInfo.xcprivacy
+        buildPhase: resources
       # ezpds: no buildPhase for Externals — XcodeGen otherwise infers `resources`
       # and copies the raw libapp.a into the .app, which App Store upload rejects
       # ("Invalid bundle structure", tauri#13578). The staticlib is still LINKED

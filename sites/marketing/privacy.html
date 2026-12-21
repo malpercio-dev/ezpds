@@ -8,7 +8,7 @@
     <title>Privacy — Obsign</title>
     <meta
       name="description"
-      content="This site's analytics: cookieless, self-hosted, IP-anonymized page views on the marketing site only. Nothing is ever collected inside the Obsign or Admin Companion apps."
+      content="What this site and the Obsign and Admin Companion apps send, and where: cookieless self-hosted analytics on this site only, no analytics in the apps, and nothing sent to us unless you choose an account host we run."
     />
     <link rel="stylesheet" href="assets/css/site.css" />
     <link
@@ -38,7 +38,9 @@
           <h1>Privacy</h1>
           <p class="lede">
             This site runs cookieless, self-hosted analytics. No third party ever sees
-            your visit, and nothing you read here follows you anywhere else.
+            your visit, and nothing you read here follows you anywhere else. The apps
+            run no analytics at all; <a href="#apps">what they send, and where</a>, is
+            below.
           </p>
         </div>
       </section>
@@ -82,6 +84,53 @@
               existing account&rdquo; signal, and we never touch the account itself.
               Analytics sees none of it: the signup event records only that a signup
               happened, never the address or handle.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="apps">
+        <div class="container">
+          <div class="prose">
+            <h2>The Obsign and Admin&nbsp;Companion apps</h2>
+            <p>
+              Neither app contains analytics, advertising, or tracking of any kind, and
+              neither sends anything to us unless you choose an account host we run.
+            </p>
+            <p>
+              <strong>Bringing an account you already have.</strong> Obsign talks to the
+              account host you already use (for example, Bluesky), to the public
+              directory that records your identity (plc.directory), and to nothing of
+              ours. Your password for that host is used only to sign in and is never
+              stored; the app keeps the sign-in session in your device's Keychain. Your device's key stays in its Secure Enclave.
+            </p>
+            <p>
+              <strong>Creating an identity on a host we run.</strong> If you were invited
+              to create an identity on pds.obsign.org, that host stores what any account
+              host stores: your email address, your handle and identity, the posts and
+              media you publish, and your device's registration for security alerts. It
+              is used to run your account and is never sold or shared. You can delete the
+              account from inside Obsign, which removes it and its data from the host.
+            </p>
+            <p>
+              <strong>Your own iCloud.</strong> Backups of your posts and media, and one
+              of your recovery shares, can be saved to your own iCloud account. We can't
+              read them; they belong to your Apple account, not to us.
+            </p>
+            <p>
+              <strong>Security alerts.</strong> Alerts are encrypted on the account host
+              before they leave it. The relay that hands them to Apple for delivery only
+              ever sees sealed messages and an opaque device handle, never their content
+              or which identity they are about.
+            </p>
+            <p>
+              <strong>Diagnostics.</strong> Obsign keeps a local log to help with
+              problems. It leaves your phone only if you export it yourself and choose
+              where to send it.
+            </p>
+            <p>
+              <strong>Admin&nbsp;Companion</strong> talks only to the servers its operator
+              pairs it with, and sends nothing to us.
             </p>
           </div>
         </div>
