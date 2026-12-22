@@ -75,8 +75,8 @@ function relayError(err: unknown, session: SessionLike): ToolResult {
         `The PDS refused this action as outside the agent's granted scopes ` +
           `(403 InsufficientScope): ${err.errorDescription ?? 'no details'}. ` +
           `Granted scopes: ${scopes.length ? scopes.join(' ') : '(none recorded)'}. ` +
-          `Widening what this agent may do requires the PDS operator to change ` +
-          `[agent_auth] granted_scopes and the owner to re-confirm a claim ceremony.`,
+          `The account owner can approve more from this agent's page in the Obsign wallet, ` +
+          `once the PDS operator allows it in [agent_auth] granted_scopes.`,
       );
     }
     return fail(
