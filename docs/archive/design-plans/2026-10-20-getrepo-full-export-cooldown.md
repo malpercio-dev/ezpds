@@ -1,6 +1,6 @@
 # Rev-aware cooldown on full `getRepo` exports
 
-**Date:** 2026-10-20 · **Status:** Implementation in review · **Linear:** MM-597 (Wave 7: Hardening)
+**Date:** 2026-10-20 · **Status:** Shipped 2026-10-21 (wallet guards in PR #690, PDS cooldown in PR #691) · **Linear:** MM-597 (Wave 7: Hardening)
 **Sources:**
 - Railway usage CLI (`railway usage`, `railway usage projects --project ezpds`), per-service `NETWORK_TX_GB` series and HTTP/flow logs for `custos-obsign`, billing period 2026-09-29 → 2026-10-29
 - Production PDS `/metrics` (counters since the 2026-09-04 deploy)
