@@ -461,6 +461,8 @@ test('AC2.2: out-of-scope calls relay the 403 as a comprehensible error', async 
   const message = (result.content as { text: string }[])[0]!.text;
   assert.match(message, /InsufficientScope/, 'names the refusal');
   assert.match(message, /Granted scopes:/, 'reports the granted scopes');
+  assert.match(message, /approve more from this agent's page/, 'points at the wallet approval');
+  assert.doesNotMatch(message, /claim/i, 'never suggests a re-claim');
   assert.doesNotMatch(message, /\n\s+at /, 'no stack trace');
 });
 

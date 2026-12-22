@@ -68,7 +68,7 @@ hosting matrix). For the hosted, sovereign-child sibling, see
   siblings `space_put_record`/`space_delete_record`) are not even listed unless you set
   `CUSTOS_MCP_ALLOW_DESTRUCTIVE=1`. The client-side gate and the server-side grant are
   independent: a registration minted before delete joined the default profile still refuses
-  with 403 until it re-registers.
+  with 403 until the owner approves it from the agent's page in the Obsign wallet.
 - **Atproto Spaces tools need a `space:` grant.** `list_spaces`, `space_get_record`,
   `space_list_records`, and `space_create_record` drive the user's permissioned space repos;
   the default profile grants no `space:` scope, so each reports a clean refusal naming what
