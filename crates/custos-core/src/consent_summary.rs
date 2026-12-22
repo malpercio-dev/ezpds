@@ -4,7 +4,7 @@
 //! rather than one row per scope token.
 //!
 //! The rationale and the reference behaviour this follows are in
-//! `docs/design-plans/2026-12-20-readable-oauth-consent.md`. In short: a permission set keeps
+//! `docs/archive/design-plans/2026-12-20-readable-oauth-consent.md`. In short: a permission set keeps
 //! its publisher's title and detail as one card; every other token is folded by what it touches
 //! (Bluesky, Bluesky chat, one app's records, one service, uploads, a space, an account
 //! setting); grants that can take over or break the account sort first and carry a warning in
