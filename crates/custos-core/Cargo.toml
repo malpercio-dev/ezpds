@@ -39,6 +39,7 @@ p256 = { workspace = true }
 prometheus = { workspace = true }
 rand_core = { workspace = true }
 reqwest = { workspace = true }
+rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_bytes = { workspace = true }

@@ -18,3 +18,11 @@ vars:pre-request {
   baseUrl: http://localhost:8080
   blobFilePath: ./test.png
 }
+
+docs {
+  Stores a blob for a later record to reference.
+
+  Errors specific to this route: `413 PayloadTooLarge` when the blob exceeds the
+  upload limit or the account's storage quota, and `507 InsufficientStorage` when
+  it would use the disk space the server keeps back for its database.
+}

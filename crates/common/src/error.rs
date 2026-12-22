@@ -67,6 +67,8 @@ pub enum ErrorCode {
     ExpiredToken,
     /// Request body exceeds the maximum allowed size.
     PayloadTooLarge,
+    /// The server's disk is nearly full; not the account's quota, which is `PayloadTooLarge`.
+    InsufficientStorage,
     /// A write conflicted with a concurrent modification (e.g. the repo root advanced
     /// since it was read). Clients should retry against the new state.
     Conflict,
@@ -303,6 +305,7 @@ impl ErrorCode {
             ErrorCode::InsufficientScope => "InsufficientScope",
             ErrorCode::ExpiredToken => "ExpiredToken",
             ErrorCode::PayloadTooLarge => "PayloadTooLarge",
+            ErrorCode::InsufficientStorage => "InsufficientStorage",
             ErrorCode::Conflict => "Conflict",
             ErrorCode::InvalidSwap => "InvalidSwap",
             ErrorCode::InvalidRequest => "InvalidRequest",
@@ -381,6 +384,7 @@ impl ErrorCode {
             ErrorCode::InsufficientScope => 403,
             ErrorCode::ExpiredToken => 400,
             ErrorCode::PayloadTooLarge => 413,
+            ErrorCode::InsufficientStorage => 507,
             ErrorCode::Conflict => 409,
             ErrorCode::InvalidSwap => 409,
             ErrorCode::InvalidRequest => 400,
@@ -740,6 +744,7 @@ mod tests {
             (ErrorCode::InsufficientScope, 403),
             (ErrorCode::ExpiredToken, 400),
             (ErrorCode::PayloadTooLarge, 413),
+            (ErrorCode::InsufficientStorage, 507),
             (ErrorCode::InvalidRequest, 400),
             (ErrorCode::HandleResolutionFailed, 400),
             (ErrorCode::BlockNotFound, 400),

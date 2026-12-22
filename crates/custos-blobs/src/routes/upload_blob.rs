@@ -1,6 +1,6 @@
 // pattern: Imperative Shell
 
-//! `POST /xrpc/com.atproto.repo.uploadBlob` — size check → `blob_store::store_blob` on the
+//! `POST /xrpc/com.atproto.repo.uploadBlob` — size, quota, and disk-space checks → `blob_store::store_blob` on the
 //! filesystem → blob metadata insert; returns `{ blob: { $type, ref, mimeType, size } }`.
 //!
 //! Two auth paths:
@@ -30,6 +30,7 @@ use custos_core::auth::extractors::AuthenticatedUser;
 use custos_core::auth::service_auth::{
     is_service_auth_request, require_service_auth, ServiceAuthUser,
 };
+use custos_core::data_volume::{self, VolumeUsage};
 use custos_core::CoreState;
 use custos_core::{auth::oauth_scopes, blob_store};
 use custos_db::blobs;
@@ -151,12 +152,15 @@ pub async fn upload_blob(
         ));
     }
 
-    // 5. Store blob on filesystem (CID computation + write); persist the resolved MIME type.
+    // 5. Keep room for the database: a full volume fails every write, logins included.
+    require_volume_room(data_volume::measure(&state).await, bytes.len() as u64)?;
+
+    // 6. Store blob on filesystem (CID computation + write); persist the resolved MIME type.
     let stored = blob_store::store_blob(&state.config.data_dir, &bytes, &mime_type)
         .await
         .or_internal_as("failed to store blob on filesystem", "failed to store blob")?;
 
-    // 6. Compute temp_until = now + the configured grace TTL. Until a repo record
+    // 7. Compute temp_until = now + the configured grace TTL. Until a repo record
     //    references this blob, it is a garbage-collection candidate after this instant.
     //    Format must match SQLite's `datetime('now')` (`YYYY-MM-DD HH:MM:SS`): `temp_until`
     //    is compared lexicographically as TEXT, so a `T`/`Z` ISO form would sort after the
@@ -165,7 +169,7 @@ pub async fn upload_blob(
         chrono::Utc::now() + chrono::Duration::seconds(state.config.blobs.temp_ttl_secs as i64);
     let temp_until_str = temp_until.format("%Y-%m-%d %H:%M:%S").to_string();
 
-    // 7. Insert blob metadata into SQLite. The blob lands under the uploader's DID — for a service
+    // 8. Insert blob metadata into SQLite. The blob lands under the uploader's DID — for a service
     //    token, that is the token's `iss` (the account on whose behalf the video service uploads),
     //    exactly as a session-authed upload would.
     blobs::insert_blob(
@@ -235,7 +239,7 @@ pub async fn upload_blob(
         "blob uploaded"
     );
 
-    // 8. Build response.
+    // 9. Build response.
     Ok((
         StatusCode::OK,
         Json(UploadBlobResponse {
@@ -312,6 +316,30 @@ async fn collect_body_with_limit(body: Body, max_bytes: usize) -> Result<Vec<u8>
         })
 }
 
+/// Refuse an upload that would eat into the space `custos_core::data_volume` reserves for the
+/// database. A volume that cannot be read does not block uploads.
+fn require_volume_room(usage: anyhow::Result<VolumeUsage>, len: u64) -> Result<(), ApiError> {
+    match usage {
+        Ok(usage) if !usage.has_room_for(len) => {
+            tracing::warn!(
+                free_bytes = usage.free_bytes,
+                total_bytes = usage.total_bytes,
+                upload_bytes = len,
+                "refused a blob upload: the data volume is nearly full"
+            );
+            Err(ApiError::new(
+                ErrorCode::InsufficientStorage,
+                "this server is almost out of disk space and is not accepting uploads",
+            ))
+        }
+        Ok(_) => Ok(()),
+        Err(e) => {
+            tracing::warn!(error = %e, "failed to read data volume usage; accepting the upload");
+            Ok(())
+        }
+    }
+}
+
 /// Percentage of the per-account quota at which the operator hears about it.
 const STORAGE_CAP_WARN_PERCENT: i64 = 90;
 
@@ -336,6 +364,19 @@ mod tests {
     use axum::{body::Body, http::Request, routing::post, Router};
     use std::sync::Arc;
     use tower::ServiceExt;
+
+    #[test]
+    fn a_nearly_full_volume_refuses_and_an_unreadable_one_does_not() {
+        let usage = |free_bytes| VolumeUsage {
+            free_bytes,
+            total_bytes: 1000,
+            wal_bytes: 0,
+        };
+        assert!(require_volume_room(Ok(usage(200)), 100).is_ok());
+        let err = require_volume_room(Ok(usage(200)), 101).unwrap_err();
+        assert_eq!(err.status_code(), 507);
+        assert!(require_volume_room(Err(anyhow::anyhow!("no such volume")), 101).is_ok());
+    }
 
     #[test]
     fn storage_warning_fires_only_on_the_threshold_crossing() {
