@@ -73,7 +73,7 @@ The resize is live, with no restart, as long as the volume is not already full. 
 
 ### Railway configuration (infrastructure as code)
 
-[`.railway/railway.ts`](../.railway/railway.ts) declares the whole Railway project: every service (PDS, notification relay, MCP sidecar, docs and marketing sites, the Umami analytics stack), its source branch and "Wait for CI" setting, builder and Dockerfile path, watch paths, health check, restart policy, replicas, custom domains, volumes, and buckets. One file serves both environments; it branches on `ctx.isEnvironment("production")` where they differ (branch, domains, volume names, resource limits, and the production-only Umami stack and blob-backup bucket).
+[`.railway/railway.ts`](../.railway/railway.ts) declares the whole Railway project: every service (PDS, notification relay, MCP sidecar, docs and marketing sites, the Umami analytics stack), its source branch and "Wait for CI" setting, builder and Dockerfile path, watch paths, health check, restart policy, replicas, custom domains, volumes, and buckets. One file serves both environments; it branches on `ctx.isEnvironment("production")` where they differ (branch, domains, volume names, resource limits, and the production-only Umami stack, blob-backup bucket, and `pg-dumps` job with its bucket).
 
 **Railway does not read this file when it deploys.** It replaced the per-service `railway.toml` files, which Railway read on every deploy and stops reading on 2026-12-01 ([Railway's deprecation notice](https://docs.railway.com/config-as-code)). The new file is desired state that an operator applies with the CLI:
 

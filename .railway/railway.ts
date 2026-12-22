@@ -36,7 +36,7 @@ export default defineRailway((ctx) => {
     volume(name, { alerts, allowOnlineResize: true, region, sizeMB });
 
   // --- Volumes. Names differ per environment (Railway suffixes forked volumes). -----------
-  const pdsData = disk(prod ? "ezpds-volume" : "ezpds-volume-XbRF", "sfo", 500);
+  const pdsData = disk(prod ? "ezpds-volume" : "ezpds-volume-XbRF", "sfo", prod ? 2000 : 500);
   const relayData = disk(prod ? "ezpds-volume-Tw4e" : "custos-notify-relay-volume", "us-west2", 5000);
   const litestreamBackup = bucket("ezpds-litestream-backup", { region: "sjc" });
 
@@ -122,8 +122,15 @@ export default defineRailway((ctx) => {
     return project("ezpds", { variables: { managed: false }, resources: [...shared, orphan] });
   }
 
-  // --- Production only: blob backup bucket and the Umami analytics stack ------------------
+  // --- Production only: blob backup bucket, pg-dumps, and the Umami analytics stack -------
   const obsignBlobstoreBackup = bucket("obsign-blobstore-backup", { region: "sjc" });
+  const ezpdsPgDumps = bucket("ezpds-pg-dumps", { region: "sjc" });
+  // Daily cron job: a Railway Function. Its code lives only in Railway, not in this repo.
+  const pgDumps = service("pg-dumps", {
+    build: { buildEnvironment: "V3", builder: "RAILPACK" },
+    replicas: { "us-east4-eqdc4a": 1 },
+    deploy: { cronSchedule: "0 7 * * *", restartPolicyType: "NEVER" },
+  });
   const Postgres = postgres("Postgres", { region: "us-west2" });
   Postgres.networking = { privateNetworkEndpoint: "postgres" };
   // Pinned to the image the database runs. The helper's default is Postgres 18, which would
@@ -152,6 +159,6 @@ export default defineRailway((ctx) => {
   return project("ezpds", {
     // Variables and secrets stay in Railway; an apply never reads or writes them.
     variables: { managed: false },
-    resources: [...shared, obsignMcpVolume, postgresVolume, valkeyVolume, obsignBlobstoreBackup, Umami],
+    resources: [...shared, obsignMcpVolume, postgresVolume, valkeyVolume, obsignBlobstoreBackup, ezpdsPgDumps, pgDumps, Umami],
   });
 });
