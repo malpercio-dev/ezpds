@@ -45,6 +45,10 @@ docs {
     only between those two statements. A value that **survives across sweeps** is
     the alarm — and unlike a stale `blobGc.completedAt`, it does not require the
     sweep to have stopped in order to show.
+  - `dataVolume` — `{freeBytes, totalBytes, walBytes}`, sampled for this request:
+    space on the volume holding the data directory, and the size of the SQLite
+    write-ahead log. At `freeBytes` 0 every database write fails, logins
+    included. `null` when the volume could not be read.
   - `firehose` — `{currentSeq, subscribers, retainedEvents,
     backfillWindowSeconds}`; `backfillWindowSeconds` is the age of the oldest
     retained event (`null` when the log is empty).

@@ -11,6 +11,7 @@ mod account_reaper;
 mod admin_nonce_sweep;
 mod app;
 mod capabilities;
+mod data_volume;
 mod db;
 mod email;
 mod iroh_tunnel;
@@ -715,6 +716,8 @@ async fn run() -> anyhow::Result<()> {
             "labeler watcher started"
         );
     }
+
+    sweeps.spawn(data_volume::DataVolumeWatch::default());
 
     // Spawn the sovereign-session nonce retention sweep. The DID-scoped primary key enforces
     // anti-replay while the fixed retention window remains strictly longer than the signed

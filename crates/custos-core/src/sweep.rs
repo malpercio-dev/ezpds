@@ -46,8 +46,9 @@ pub trait Sweep<St>: Send + Sync + 'static {
     /// Log label and `CoreState.sweeps` key; one of `sweep_status::names`.
     const NAME: &'static str;
 
-    /// Whether a completed pass is published to `GET /v1/admin/health`. Only the
-    /// sovereign-session nonce sweep opts out: its health slot was never part of the payload.
+    /// Whether a completed pass is published to `GET /v1/admin/health`. The
+    /// sovereign-session nonce sweep opts out because its health slot was never part of the
+    /// payload; `pds`'s data-volume watch, because the payload carries a live sample instead.
     const REPORTS_STATUS: bool = true;
 
     fn interval(&self) -> Duration;
@@ -60,7 +61,7 @@ pub trait Sweep<St>: Send + Sync + 'static {
     }
 
     /// Run the first pass right after boot instead of one `interval` later. Only for a pass that
-    /// merely rebuilds a cache the operator wants populated by the end of a deploy.
+    /// merely rebuilds a cache, or takes a reading, the operator wants by the end of a deploy.
     fn first_pass_at_boot(&self) -> bool {
         false
     }
