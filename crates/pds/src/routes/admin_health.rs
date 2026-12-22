@@ -17,7 +17,8 @@
 //! Reported: version/uptime; account counts by derived lifecycle plus `flagged`
 //! (accounts with any in-force watched-labeler label — the console's badge count);
 //! physical blob/block counts + bytes and the unowned-blob integrity pair
-//! (`blobUnownedCount`/`blobUnownedBytes` — see `StorageCounts`); firehose state
+//! (`blobUnownedCount`/`blobUnownedBytes` — see `StorageCounts`); free/total bytes of the data
+//! volume and the WAL size (`dataVolume`, sampled per request); firehose state
 //! (current seq, subscribers, retained events, backfill-window age — `null` on an empty
 //! log); and each background sweep's last completed pass from `sweep_status.rs`
 //! (`null` until its first pass after boot; includes `labelerWatch`). Admin-authed via
@@ -33,6 +34,7 @@ use serde::Serialize;
 use common::{ApiError, ApiResultExt};
 
 use crate::app::AppState;
+use crate::data_volume::{self, VolumeUsage};
 use custos_core::auth::guards::require_admin;
 use custos_core::sweep_status::{names, SweepRun};
 
@@ -43,6 +45,9 @@ pub struct HealthResponse {
     uptime_seconds: u64,
     accounts: AccountCounts,
     storage: StorageCounts,
+    /// The volume holding `data_dir`, sampled for this request; `null` when it could not be
+    /// read (the failure is logged).
+    data_volume: Option<DataVolume>,
     firehose: FirehoseState,
     sweeps: SweepStates,
     /// Notification jobs outstanding on the send worker's queue, counting the one in flight —
@@ -96,6 +101,26 @@ struct StorageCounts {
     blob_unowned_bytes: i64,
     /// Physical repo-block rows (MST nodes + records).
     block_count: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DataVolume {
+    /// Bytes the server can still write. At zero every database write fails, logins included.
+    free_bytes: u64,
+    total_bytes: u64,
+    /// Size of the SQLite write-ahead log, which sits on the same volume by default.
+    wal_bytes: u64,
+}
+
+impl From<VolumeUsage> for DataVolume {
+    fn from(usage: VolumeUsage) -> Self {
+        Self {
+            free_bytes: usage.free_bytes,
+            total_bytes: usage.total_bytes,
+            wal_bytes: usage.wal_bytes,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -225,6 +250,14 @@ pub async fn admin_health(
             "failed to gather server stats",
         )?;
 
+    let data_volume = match data_volume::measure(&state).await {
+        Ok(usage) => Some(DataVolume::from(usage)),
+        Err(e) => {
+            tracing::warn!(error = %e, "failed to read data volume usage in health readout");
+            None
+        }
+    };
+
     let sweeps = state.sweeps.snapshot();
 
     Ok(Json(HealthResponse {
@@ -245,6 +278,7 @@ pub async fn admin_health(
             blob_unowned_bytes: stats.blob_unowned_bytes,
             block_count: stats.block_count,
         },
+        data_volume,
         firehose: FirehoseState {
             current_seq: state.firehose.current_seq(),
             subscribers: state.firehose.subscriber_count(),
@@ -333,6 +367,10 @@ mod tests {
         assert_eq!(json["storage"]["blobUnownedCount"], 0);
         assert_eq!(json["storage"]["blobUnownedBytes"], 0);
         assert_eq!(json["storage"]["blockCount"], 0);
+        let volume = &json["dataVolume"];
+        assert!(volume["totalBytes"].as_u64().unwrap() > 0);
+        assert!(volume["freeBytes"].is_u64());
+        assert_eq!(volume["walBytes"], 0, "the in-memory database has no WAL");
         assert_eq!(json["firehose"]["currentSeq"], 0);
         assert_eq!(json["firehose"]["subscribers"], 0);
         assert_eq!(json["firehose"]["retainedEvents"], 0);

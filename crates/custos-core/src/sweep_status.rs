@@ -65,6 +65,7 @@ pub mod names {
     pub const SPACE_OPLOG_SWEEP: &str = "space_oplog_sweep";
     pub const SPACE_NOTIFY_RETRY_SWEEP: &str = "space_notify_retry_sweep";
     pub const LABELER_WATCH: &str = "labeler_watch";
+    pub const DATA_VOLUME_WATCH: &str = "data_volume_watch";
 }
 
 /// Last completed pass per periodic sweep, by [`names`] key. A sweep has no entry until its

@@ -43,6 +43,25 @@ The PDS container expects the following environment variables and mounts:
 ### Volumes
 - **`/data`** - Host directory bind-mounted for SQLite database persistence. The PDS creates `relay.db` and `relay.db-shm`/`relay.db-wal` (WAL files) inside. Must be writable by the container's non-root user (uid 10001). Host permissions should be `0750` or `0755`.
 
+#### Volume size
+
+**Give `/data` at least 2 GB.** The database is not the only thing on it: the SQLite write-ahead log (`relay.db-wal`), Litestream's shadow copy of that log (`.relay.db-litestream`), and the blob files share the volume. During a bulk import, the two log copies can together outgrow the database. A 434 MB volume filled this way, and from then on every write failed, logins included.
+
+How to see it coming:
+
+- `/metrics` exports `data_volume_free_bytes`, `data_volume_total_bytes`, and `sqlite_wal_bytes`, sampled every minute.
+- `GET /v1/admin/health` reports the same three numbers under `dataVolume`, sampled per request.
+- The PDS logs a warning, `data volume is low on space`, when less than 20% of the volume is free and that is under 5 GiB. It repeats hourly until space is freed.
+- On Railway, `alerts` in `.railway/railway.ts` also sends Railway's own usage alerts at 80%, 95%, and 100%.
+
+To grow the volume on Railway:
+
+1. Raise the volume's `sizeMB` in `.railway/railway.ts`. Railway [cannot shrink a volume](https://docs.railway.com/volumes/reference), and the plan caps its size (5 GB on Hobby). It bills for space used, not for the size you set.
+2. Run `railway config plan --environment <env>`, check that the volume size is the only change, then `railway config apply --environment <env>`. The dashboard's **Live Resize** button in the volume's settings also works, but update the file to match or the next plan will propose reverting it.
+3. Confirm the new `totalBytes` in `GET /v1/admin/health`.
+
+The resize is live, with no restart, as long as the volume is not already full. At 100% Railway resizes offline and restarts the service. On any other host, grow the filesystem behind the bind mount; the PDS needs no restart.
+
 ### Health Check
 - **`GET /xrpc/_health`** - Simple liveness probe (returns 200 OK). Container runtimes can use this for health checks and automated restarts. The body is `{"version": "custos vX.Y.Z", "db": "ok"}` — the version string is deliberately self-identifying rather than a bare number, because this is the endpoint third-party ATProto diagnostic tooling reads to fingerprint an implementation (millipds reports `millipds v…` the same way; the reference PDS returns a bare commit hash naming no software).
 

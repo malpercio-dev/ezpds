@@ -45,6 +45,7 @@ src/
   labeler_watch.rs — periodic labeler watcher reconciling `account_labels` (V051) to the labels currently in force; first pass runs at boot; genuinely new flags fire ONE batched operator push per pass, seeding-suppressed via `labels_seeded` (V072) — see module doc
   label_state.rs   — Functional Core for the watcher: reduce raw label events to the in-force set and diff against persisted rows
   admin_nonce_sweep.rs— periodic stale `admin_nonces` sweep (pure storage reclamation; retention stays above the replay-acceptance window) — see module doc
+  data_volume.rs   — free/total bytes of the data volume plus WAL size: the one-minute watch that records the gauges and logs the low-space warning, and `measure` for `GET /v1/admin/health` — see module doc
   sovereign_session_nonce_sweep.rs— hourly `sovereign_session_nonces` sweep; a compile-time assertion keeps retention above the replay window
   wallet_plc_op.rs — the PDS half of a wallet-signed PLC op that changes one DID-document key: verify against the current PLC state, submit-or-skip, refresh the cache, `#identity`. Shared by the repo-key rotation and the KEM key ceremony — see module doc
   transfer.rs      — planned device-transfer accept/complete/cancel workflows; `custos_db::transfers` owns the SQL, this module owns the cross-table ordering — see module doc

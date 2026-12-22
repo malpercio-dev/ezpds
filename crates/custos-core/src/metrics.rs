@@ -119,6 +119,14 @@ pub mod names {
     /// push relay — so during a relay outage this is the only bounded-in-nothing quantity in
     /// the process, and the signal that the outage is costing memory rather than banners.
     pub const NOTIFY_QUEUE_DEPTH: &str = "notify_queue_depth";
+    /// Gauge: bytes still writable on the volume holding `data_dir`, sampled every minute by
+    /// `pds`'s `data_volume` watch. Alert on this against [`DATA_VOLUME_TOTAL_BYTES`]: at zero
+    /// every database write fails.
+    pub const DATA_VOLUME_FREE_BYTES: &str = "data_volume_free_bytes";
+    /// Gauge: size in bytes of the volume holding `data_dir`; same sampler.
+    pub const DATA_VOLUME_TOTAL_BYTES: &str = "data_volume_total_bytes";
+    /// Gauge: size in bytes of the SQLite write-ahead log file; same sampler.
+    pub const SQLITE_WAL_BYTES: &str = "sqlite_wal_bytes";
 
     /// Firehose frame type: `commit`, `sync`, `account`, `identity`.
     pub const LABEL_FRAME: &str = "frame";
@@ -188,6 +196,9 @@ pub struct Metrics {
     pub http_requests: Counter<u64>,
     pub migration_imports: Counter<u64>,
     pub notify_queue_depth: Gauge<u64>,
+    pub data_volume_free_bytes: Gauge<u64>,
+    pub data_volume_total_bytes: Gauge<u64>,
+    pub sqlite_wal_bytes: Gauge<u64>,
 }
 
 impl Metrics {
@@ -269,6 +280,9 @@ impl Metrics {
             http_requests: meter.u64_counter(names::HTTP_REQUESTS).build(),
             migration_imports: meter.u64_counter(names::MIGRATION_IMPORTS).build(),
             notify_queue_depth: meter.u64_gauge(names::NOTIFY_QUEUE_DEPTH).build(),
+            data_volume_free_bytes: meter.u64_gauge(names::DATA_VOLUME_FREE_BYTES).build(),
+            data_volume_total_bytes: meter.u64_gauge(names::DATA_VOLUME_TOTAL_BYTES).build(),
+            sqlite_wal_bytes: meter.u64_gauge(names::SQLITE_WAL_BYTES).build(),
             registry,
             _provider: provider,
         }
