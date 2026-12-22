@@ -78,7 +78,6 @@ serde_ipld_dagcbor = { workspace = true }
 ipld-core = { workspace = true }
 serde_bytes = { workspace = true }
 futures-util = { workspace = true }
-rustix = { workspace = true }
 
 [dev-dependencies]
 custos-db = { workspace = true, features = ["test-support"] }

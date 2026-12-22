@@ -182,7 +182,7 @@ objc2-user-notifications = "0.3"
 # (hickory-resolver/reqwest); promoted to a direct iOS-target dep at the use site.
 system-configuration = "0.7"
 rand_core = { version = "0.6", features = ["getrandom"] }
-# Safe `statvfs` for the pds's data-volume free-space readout; std has no equivalent. Already in
+# Safe `statvfs` for custos-core's data-volume free-space readout; std has no equivalent. Already in
 # the lockfile (tempfile).
 rustix = { version = "1.1", features = ["fs"] }
 # wasm32-unknown-unknown has no OS entropy source; these select getrandom's JS backend there.

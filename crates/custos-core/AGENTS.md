@@ -40,6 +40,7 @@ src/
   crawler.rs       — outbound `requestCrawl` notifier (`CoreState.crawlers`) — see section below
   capability.rs    — the `Capability` type (`Clone, Copy`): wire name, operator controls, summary, `enabled` predicate. `pds` owns the `CAPABILITIES` table and its order; a feature crate exports its entry as `CAPABILITY`
   blob_store.rs    — blob storage backend: durable filesystem I/O, CID computation, MIME detection; blobs at `{data_dir}/blobs/{cid[0:2]}/{cid}` — see module doc
+  data_volume.rs   — free/total bytes of the data volume plus WAL size (`measure`), and the two thresholds read from it: the low-space warning and the reserve `uploadBlob` may not use — see module doc
   firehose/        — the sequencer every writer emits through (`CoreState.firehose`); the `subscribeRepos` serving side is `custos-firehose`'s — see section below
   identity/        — everything "who is this handle/DID" (see section below)
   kem.rs           — the account's Spaces KEM key helpers shared by every creation path and the ceremony: mint a wrapped key, read the `#atproto_kem` a document publishes, the genesis-op and activation checks, and `reserved_kem_key_for_op` (ADR-0043) — see module doc

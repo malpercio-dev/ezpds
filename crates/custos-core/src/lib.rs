@@ -8,6 +8,7 @@ pub mod blob_store;
 pub mod capability;
 pub mod consent_summary;
 pub mod crawler;
+pub mod data_volume;
 pub mod firehose;
 pub mod identity;
 pub mod kem;

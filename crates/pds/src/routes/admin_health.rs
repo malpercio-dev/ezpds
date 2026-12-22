@@ -34,8 +34,8 @@ use serde::Serialize;
 use common::{ApiError, ApiResultExt};
 
 use crate::app::AppState;
-use crate::data_volume::{self, VolumeUsage};
 use custos_core::auth::guards::require_admin;
+use custos_core::data_volume::{self, VolumeUsage};
 use custos_core::sweep_status::{names, SweepRun};
 
 #[derive(Serialize)]

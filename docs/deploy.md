@@ -52,6 +52,7 @@ How to see it coming:
 - `/metrics` exports `data_volume_free_bytes`, `data_volume_total_bytes`, and `sqlite_wal_bytes`, sampled every minute.
 - `GET /v1/admin/health` reports the same three numbers under `dataVolume`, sampled per request.
 - The PDS logs a warning, `data volume is low on space`, when less than 20% of the volume is free and that is under 5 GiB. It repeats hourly until space is freed.
+- `uploadBlob` answers `507 InsufficientStorage` for a blob that would leave less than 10% of the volume free, or less than 1 GiB on a volume over 10 GiB. Logins, posts, and other database writes keep working in that reserve. Each refusal is logged.
 - On Railway, `alerts` in `.railway/railway.ts` also sends Railway's own usage alerts at 80%, 95%, and 100%.
 
 To grow the volume on Railway:
