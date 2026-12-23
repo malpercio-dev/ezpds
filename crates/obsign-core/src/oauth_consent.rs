@@ -36,8 +36,8 @@
 //! SIGNING_FAILED, DID_MISMATCH, SERVER_MISMATCH, plus the shared codes) serializes as
 //! `{ code: "SCREAMING_SNAKE_CASE" }` with camelCase fields; the TypeScript union and
 //! the camelCase `ConsentPreview`/`ConsentDecision` types must match their `$lib/ipc`
-//! counterparts. `ConsentPreview.matchRequired` defaults false and `cards` empty on
-//! deserialize, so an older server keeps working.
+//! counterparts. `ConsentPreview.matchRequired` defaults false, `cards` empty, and
+//! `connectorHost` absent on deserialize, so an older server keeps working.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -95,6 +95,10 @@ pub struct ConsentPreview {
     /// that predates them, in which case the screen lists `requested_scope` token by token.
     #[serde(default)]
     pub cards: Vec<ConsentCardView>,
+    /// The connector's host when the request is for an MCP connector, whose access is not bound
+    /// to a key; the screen then says so. `None` otherwise, and from a server that predates it.
+    #[serde(default)]
+    pub connector_host: Option<String>,
 }
 
 /// One capability card, mirroring the server's `ConsentCard`. `icon` and `level` stay strings so
@@ -707,9 +711,10 @@ mod tests {
             .unwrap();
         assert!(!result.match_required);
         assert!(result.cards.is_empty());
+        assert_eq!(result.connector_host, None);
     }
 
-    /// The server's cards deserialize as-is, including an icon or level this build doesn't know.
+    /// The server's cards and connector host deserialize as-is, including an icon or level this build doesn't know.
     #[test]
     fn preview_carries_the_servers_cards() {
         let preview: ConsentPreview = serde_json::from_value(json!({
@@ -731,10 +736,12 @@ mod tests {
                 "grantValues": ["repo:app.bsky.feed.post"],
                 "tokens": ["repo:app.bsky.feed.post"],
             }],
+            "connectorHost": "mcp.example.com",
         }))
         .unwrap();
         assert_eq!(preview.cards.len(), 1);
         assert_eq!(preview.cards[0].icon, "somethingNew");
+        assert_eq!(preview.connector_host.as_deref(), Some("mcp.example.com"));
         assert_eq!(preview.cards[0].grant_values, ["repo:app.bsky.feed.post"]);
     }
 
