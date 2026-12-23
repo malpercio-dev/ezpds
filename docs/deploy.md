@@ -61,7 +61,7 @@ To grow the volume on Railway:
 2. Run `railway config plan --environment <env>`, check that the volume size is the only change, then `railway config apply --environment <env>`. The dashboard's **Live Resize** button in the volume's settings also works, but update the file to match or the next plan will propose reverting it.
 3. Confirm the new `totalBytes` in `GET /v1/admin/health`.
 
-The resize is live, with no restart, as long as the volume is not already full. At 100% Railway resizes offline and restarts the service. On any other host, grow the filesystem behind the bind mount; the PDS needs no restart.
+Expect a brief restart. Railway's docs call the resize live unless the volume is already full, but `railway config apply` replaced the running deployment (same commit, listening again within seconds) when production grew from 1 GB to 2 GB at 39% full. On any other host, grow the filesystem behind the bind mount; the PDS needs no restart.
 
 ### Health Check
 - **`GET /xrpc/_health`** - Simple liveness probe (returns 200 OK). Container runtimes can use this for health checks and automated restarts. The body is `{"version": "custos vX.Y.Z", "db": "ok"}` — the version string is deliberately self-identifying rather than a bare number, because this is the endpoint third-party ATProto diagnostic tooling reads to fingerprint an implementation (millipds reports `millipds v…` the same way; the reference PDS returns a bare commit hash naming no software).
