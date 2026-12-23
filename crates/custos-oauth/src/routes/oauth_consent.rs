@@ -46,6 +46,7 @@ use crate::db::pending_oauth_authorizations::{
     OAuthConsentAuditEventType,
 };
 use crate::oauth_templates::{build_code_redirect, error_page};
+use custos_core::auth::oauth_resource::{connector_host, connector_resource};
 use custos_core::auth::signed_proof::{decode_canonical_base64url, NONCE_BYTES, SIGNATURE_BYTES};
 use custos_core::auth::token::generate_token;
 use custos_core::identity::authority::{authorized_signing_keys, AuthorityError, AuthoritySet};
@@ -127,6 +128,9 @@ pub struct ConsentRequestPreview {
     match_required: bool,
     /// The capability cards the sign-in page shows, so the wallet reviews the same summary.
     cards: Vec<custos_core::consent_summary::ConsentCard>,
+    /// The connector's host when this is a connector request (ADR-0042), so the wallet shows the
+    /// same unbound-access notice as the sign-in page. Null for every other request.
+    connector_host: Option<String>,
 }
 
 /// The cards snapshotted when the page rendered; a row written before the snapshot existed is
@@ -168,8 +172,15 @@ pub async fn get_consent_request(
         return Err(not_approvable());
     };
     let cards = preview_cards(p.consent_cards.as_deref(), &p.requested_scope);
+    // A stored resource that no longer classifies reads as none, as on the sign-in page; the
+    // token endpoint refuses its code.
+    let connector_host = connector_resource(&state.config, p.resource.as_deref())
+        .ok()
+        .flatten()
+        .map(connector_host);
     Ok(Json(ConsentRequestPreview {
         cards,
+        connector_host,
         request_id: p.request_id,
         client_id: p.client_id,
         client_name: p.client_name,
@@ -636,6 +647,15 @@ mod tests {
     }
 
     async fn seed_pending(state: &CoreState, request_id: &str, login_hint: Option<&str>) {
+        seed_pending_for(state, request_id, login_hint, None).await;
+    }
+
+    async fn seed_pending_for(
+        state: &CoreState,
+        request_id: &str,
+        login_hint: Option<&str>,
+        resource: Option<&str>,
+    ) {
         let new = NewPendingOAuthAuthorization {
             request_id,
             user_code: "TEST-CODE",
@@ -653,7 +673,7 @@ mod tests {
             ip: Some("203.0.113.5"),
             user_agent: Some("test/1.0"),
             dpop_jkt: None,
-            resource: None,
+            resource,
             client_scope: None,
             consent_cards: None,
             ttl_secs: 300,
@@ -865,6 +885,34 @@ mod tests {
         assert!(!fallback.is_empty());
         assert_ne!(fallback[0].title, "Basic access");
         assert_eq!(preview_cards(Some("not json"), scope).len(), fallback.len());
+    }
+
+    /// The preview names the connector's host for a configured connector resource, and only then:
+    /// a request without a resource, or whose resource the operator has since removed, has none.
+    #[tokio::test]
+    async fn preview_names_the_connector_host_only_for_a_connector_request() {
+        const RESOURCE: &str = "https://mcp.example.com/mcp";
+        for (configured, resource, want) in [
+            (
+                &[RESOURCE][..],
+                Some(RESOURCE),
+                serde_json::json!("mcp.example.com"),
+            ),
+            (&[RESOURCE][..], None, Value::Null),
+            (&[][..], Some(RESOURCE), Value::Null),
+        ] {
+            let plc = MockServer::start().await;
+            let state = test_support::with_connector_resources(setup(&plc).await, configured);
+            seed_pending_for(&state, "poauth_connector", None, resource).await;
+            for query in ["user_code=TEST-CODE", "request_id=poauth_connector"] {
+                let uri = format!("/oauth/authorize/consent-request?{query}");
+                let preview = body_json(get(state.clone(), &uri).await).await;
+                assert_eq!(
+                    preview["connectorHost"], want,
+                    "{configured:?} {resource:?}"
+                );
+            }
+        }
     }
 
     // A signed approval cannot be replayed onto its request once it has resolved: the guarded
