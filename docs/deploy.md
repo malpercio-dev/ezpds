@@ -45,7 +45,7 @@ The PDS container expects the following environment variables and mounts:
 
 #### Volume size
 
-**Give `/data` at least 2 GB.** The database is not the only thing on it: the SQLite write-ahead log (`relay.db-wal`), Litestream's shadow copy of that log (`.relay.db-litestream`), and the blob files share the volume. During a bulk import, the two log copies can together outgrow the database. A 434 MB volume filled this way, and from then on every write failed, logins included.
+**Give `/data` at least 2 GB.** The database is not the only thing on it: the SQLite write-ahead log (`relay.db-wal`), Litestream's shadow copy of that log (`.relay.db-litestream`), and the blob files share the volume. During a bulk import, the two log copies can together outgrow the database. A 434 MB volume filled this way, and from then on every write failed, logins included. If that has already happened, follow the [full-volume runbook](operations/full-volume-runbook.md) and delete nothing until you have read it.
 
 How to see it coming:
 
