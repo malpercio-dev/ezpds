@@ -328,7 +328,7 @@ oauth-conformance-test:
 # Adding a check here covers `just ci` (macOS/full) and `just ci-pds` (Linux) at once —
 # the old design re-stated all twelve checks in each, so a gate added to one and
 # forgotten in the other was a silent gap.
-checks: fmt-check lock-check bruno-check docs-check lexgen-check changelog-check changelog-test font-check cap-check px-check capability-docs-check ticket-ref-check raw-did-check adr-ref-check plan-status-check workspace-dep-check runbook-parity-check gc-guard-check ios-paths-check swift-rs-check ios-template-check bundle-identity-check
+checks: fmt-check lock-check bruno-check docs-check lexgen-check changelog-check changelog-test font-check cap-check px-check capability-docs-check ticket-ref-check raw-did-check adr-ref-check plan-status-check workspace-dep-check runbook-parity-check gc-guard-check ios-paths-check swift-rs-check ios-template-check bundle-identity-check core-platform-check
 
 # The CI gate scoped to what changed since BASE: every repo-wide check (`just checks`, ~40s),
 # then clippy and the tests for only the packages scripts/changed-packages.sh reports (the touched
@@ -360,8 +360,13 @@ test-changed base="origin/main":
     for p in "${pkgs[@]}"; do args+=(-p "$p"); done
     cargo nextest run "${args[@]}"
 
+# Fail if obsign-core's manifest or source names an Apple crate, tauri, or `cfg(target_os)`
+# (ADR-0039). Covers what `wasm-check` compiles out: anything gated to iOS. Text only, no build.
+core-platform-check:
+    scripts/core-platform-check.sh
+
 # Prove obsign-core is platform-free (ADR-0039): a target with no OS and no Apple SDK compiles it
-# or fails on the first `cfg(target_os)` branch, Apple crate, or OS-only tokio feature. With
+# or fails on the first ungated Apple crate, OS API, or OS-only tokio feature. With
 # `test-support`, so the in-memory `KeyStore` and the fakes a shell-less core runs over are in.
 wasm-check:
     cargo build -p obsign-core --features test-support --target wasm32-unknown-unknown --locked
