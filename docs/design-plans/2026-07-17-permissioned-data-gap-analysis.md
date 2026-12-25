@@ -1,6 +1,6 @@
 # Atproto Spaces (proposal 0016, née Permissioned Data) — Custos Gap Analysis
 
-**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27, 2026-12-04 (weekly watch) · 2026-12-04 (pin moved to `@atproto/pds@0.6.0`)
+**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27, 2026-12-04 (weekly watch) · 2026-12-04 (pin moved to `@atproto/pds@0.6.0`) · 2026-12-18 (weekly watch)
 **Status:** Research / gap analysis — updated for the alpha; implementation green-lit for Phase 0
 **Sources:**
 - [0016 proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) (canonical; kept in sync with the reference implementation as of the alpha; last diffed against commit `9624615`, the beta text)
@@ -772,6 +772,63 @@ the policy and member records from the same configuration, so republishing
 them changes nothing. The reference ran with `PDS_SPACES_MIGRATION`
 at its default, `enabled`, so the `complete` branch of difference 2 was not
 exercised.
+
+### 2026-12-18 weekly watch (proposals repo unchanged at `9624615`; atproto releases `@atproto/pds@0.6.4`…`0.7.2`)
+
+The proposal has not changed since `9624615`. Upstream released
+`@atproto/pds@0.6.4` to `0.7.2` (2026-12-04 to 2026-12-17; `0.7.2` is
+`4290171`) and `@atproto/space@0.1.1` and `0.1.2`. None is the target, and the
+pin stays at `fd0f815`.
+
+Checked from the pin to `@atproto/pds@0.7.2`: the space lexicon set and the
+lexicon files under `lexicons/com/atproto/` are unchanged, and
+`packages/space/src` and `packages/star/src` are byte-identical, so no golden
+vector or archive format moved. `@atproto/space@0.1.1` and `0.1.2` only take
+new versions of the `lex-*` and `star` dependencies. The differences are in the
+reference PDS. Each is for the maintainer to triage, not adopted here:
+
+1. **Space write routes bound their JSON input (atproto pull request 4856).**
+   `createRecord`, `putRecord` and `applyWrites` under `com.atproto.space.*`
+   now parse their body in strict mode. Strict mode limits nesting to 256
+   levels below the record (`MAX_CBOR_NESTED_LEVELS` plus the record's depth in
+   the body), containers to 131,072 entries and object keys to 8,192 UTF-8
+   bytes. It also refuses integers outside the safe range, `__proto__` keys,
+   malformed UTF-8 and a leading byte order mark. The public `com.atproto.repo`
+   write routes got the same change. Custos parses every lexicon input with
+   `serde_json::from_slice` (`custos_core::lexicon::extractor`), whose
+   recursion limit is 128 levels for the whole body. So Custos already refuses
+   deep input, and it refuses some records nested 128 to 256 levels deep that
+   the reference accepts. Custos has no container-length or key-length bound
+   other than the body size. This is not a wire-format change, and no space
+   lexicon states these limits.
+2. **Self-service deletion of a taken-down account is refused (atproto pull
+   request 6136), and deletion runs in two phases (atproto pull request
+   6173).** `com.atproto.server.deleteAccount` now answers `AccountTakedown`
+   for a taken-down account. Deletion hides the actor store (space repos
+   included), sequences the tombstone, then removes the account rows. A sweep
+   removes the hidden store later, and `createAccount` refuses a DID whose
+   store is still hidden. Custos deletes an account's space rows in the
+   deletion transaction (`custos_spaces::purge_account_rows`), so it has no
+   hidden-store window to match. Whether Custos refuses self-service deletion
+   after a takedown belongs to the open taken-down-account exit-lane question,
+   not to Spaces.
+3. **Entryway migration creates a KEM key (atproto pull request 5831).** A PDS
+   behind an entryway now accepts `createAccount` for an existing `did:plc` or
+   `did:web` without a PLC operation, under the entryway's service auth. It
+   creates the account deactivated, with a new signing key and a new KEM key,
+   and leaves the KEM key unpublished for the entryway to publish.
+   `getRecommendedDidCredentials` now returns `rotationKeys` only for a
+   `did:plc` account. Custos has no entryway mode, so the first part has no
+   Custos counterpart. The second is a small difference: Custos's
+   `getRecommendedDidCredentials` returns its rotation key for every account,
+   `did:web` ones included (Custos hosts `did:web` accounts, see
+   `routes/kem_key.rs`). A `did:web` document has no rotation keys, so a
+   client that copies the field into the document gets a key that means
+   nothing. `verificationMethods.atproto_kem` is unchanged on both.
+4. **No wire effect.** `getRepo` and `listRepoOps` emit a sync metric
+   (`spaceRepoSynced`: the record or op count, and whether the page was the
+   last). Tests moved from jest to vitest, and the existing-account migration
+   (`spaces-migration/`) gained tests only.
 
 ## 1. What the proposal specifies
 
