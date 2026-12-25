@@ -1,6 +1,6 @@
 # Atproto Spaces (proposal 0016, née Permissioned Data) — Custos Gap Analysis
 
-**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27, 2026-12-04 (weekly watch) · 2026-12-04 (pin moved to `@atproto/pds@0.6.0`)
+**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27, 2026-12-04, 2026-12-25 (weekly watch) · 2026-12-04 (pin moved to `@atproto/pds@0.6.0`)
 **Status:** Research / gap analysis — updated for the alpha; implementation green-lit for Phase 0
 **Sources:**
 - [0016 proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) (canonical; kept in sync with the reference implementation as of the alpha; last diffed against commit `9624615`, the beta text)
@@ -773,6 +773,41 @@ them changes nothing. The reference ran with `PDS_SPACES_MIGRATION`
 at its default, `enabled`, so the `complete` branch of difference 2 was not
 exercised.
 
+### 2026-12-25 weekly watch (proposals repo unchanged at `9624615`; atproto release `@atproto/pds@0.7.3`)
+
+The proposal has not changed since `9624615`. Upstream released
+`@atproto/pds@0.7.3` and `@atproto/space@0.1.3` on 2026-12-22 (`348394a`).
+Neither is the target, and the pin stays at `fd0f815`. This entry covers
+`@atproto/pds@0.7.2` to `0.7.3`, plus `main` at `6470e09`. The releases from
+the pin to `0.7.2` were covered by the watches of 2026-12-11 and 2026-12-18
+(ezpds pull requests 847 and 850).
+
+`lexicons/com/atproto/`, `packages/space/src` and `packages/star/src` are
+byte-identical from the pin to `0.7.3`, so the lexicon file set, the endpoint
+surface and the golden vectors have not moved. `@atproto/space@0.1.3` only
+takes a new `lex-schema`. Nothing under `packages/pds/src/api` changed after
+`0.7.2`.
+
+1. **Past the pin: client attestation documents must be `application/json`
+   (atproto pull request 6213).** The reference's `ClientAttestationVerifier`
+   now refuses a client metadata document or a `jwks_uri` document whose
+   `Content-Type` is missing or is not `application/json` (parameters such as
+   `charset` are allowed). Before, it parsed any successful response as JSON.
+   So an app that serves either document as, say, `text/plain` can no longer
+   get a credential for a space that needs its attestation. The proposal does
+   not state the rule; the reference's comment cites the OAuth client ID
+   metadata document draft, section 4.1. Custos is more lenient: neither
+   `oauth_client_resolution::resolve_client_metadata` nor
+   `jwks::HttpJwksFetcher` looks at the `Content-Type`. The token endpoint uses
+   the same two helpers. The reference's OAuth provider already required
+   `application/json` for client metadata at the pin, and refused a JWKS with
+   another type but accepted one with no type.
+2. **No wire effect.** The reference passes separate `fetch` and `safeFetch`
+   functions to its identity and lexicon resolvers (same pull request).
+   `@atproto/lex-space@0.2.0`, the client SDK, now needs an explicit
+   `safeFetch` outside browsers and React Native, and adds a `Spaces` class
+   that shares options between the spaces it opens. Custos uses neither.
+
 ## 1. What the proposal specifies
 
 A second data protocol beside public broadcast, for data with an access
@@ -847,7 +882,9 @@ format, sync mechanism, addressing, and resolution path.
   (`memberspace.allowedApps`). JWT
   `typ: atproto-client-attestation+jwt`, `iss`=`sub`=`client_id`, verified by
   resolving the client metadata JWKS. Structurally a `private_key_jwt`
-  assertion aimed at the space host.
+  assertion aimed at the space host. Since `@atproto/pds@0.7.3` the reference
+  accepts the metadata and `jwks_uri` documents only as `application/json`
+  (past the pin; Custos does not check, see §0, 2026-12-25).
 - **Space credential** — minted by the space authority
   (`com.atproto.space.authorizeSpaceSync`, née `getSpaceCredential`; no
   transport auth) from a JSON body
