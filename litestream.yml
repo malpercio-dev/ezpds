@@ -8,8 +8,15 @@
 # style addressing — Litestream otherwise defaults to path-style whenever a
 # custom endpoint is set. region "auto" suits S3-compatible providers that ignore
 # it; set a real region here if yours requires one.
+#
+# max-checkpoint-page-count: the WAL size, in 4 KiB pages, at which Litestream blocks
+# writers and restarts the WAL (default 10000). 2000 is about 8 MiB. The WAL and
+# Litestream's shadow copy of it share /data with the database, and a volume they fill
+# cannot free itself: docs/operations/full-volume-runbook.md. Must stay above
+# min-checkpoint-page-count (default 1000), the size at which it tries without blocking.
 dbs:
   - path: /data/relay.db
+    max-checkpoint-page-count: 2000
     replicas:
       - type: s3
         bucket: ${LITESTREAM_S3_BUCKET}
