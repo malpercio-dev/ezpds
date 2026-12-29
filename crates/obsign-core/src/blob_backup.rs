@@ -13,7 +13,7 @@
 //! - `run_blob_backup(did)` — incremental sync pass over public sync endpoints, no session:
 //!   paginated `listBlobs` → diff against the manifest → `getBlob` (Content-Type captured) →
 //!   recompute the CIDv1 raw-codec SHA-256 CID (the exact encoding the PDS's `blob_store`
-//!   emits) and compare **before** writing → atomic temp-file+rename into `blobs/{cid}` →
+//!   emits) and compare **before** writing → atomic write to `blobs/{cid}` →
 //!   record in the per-DID manifest `manifests/{sanitized-did}.json` (`cid, mimeType, size,
 //!   fetchedAt`), checkpointed during the run so an interrupted pass resumes
 //! - `restore_blob_backup(did)` — walk the manifest, re-verify each file's hash, `uploadBlob`
@@ -25,20 +25,18 @@
 //! manifest is fail-closed (`MANIFEST_CORRUPT`, file preserved: it may be the only record of
 //! MIME types for bytes the PDS has lost).
 //!
-//! The mirror root resolves (see `resolve_backup_root`): `EZPDS_BLOB_BACKUP_DIR` env override
-//! (tests/dev) → the installed `BackupStore` (`crate::backup_store`; on iOS the iCloud ubiquity
-//! container's `Documents/`, user-visible in the Files app; on a real device with iCloud off,
-//! `BACKUP_UNAVAILABLE`, never a silent local fallback; elsewhere a local app-data dir reported
-//! as `location: "local"`).
+//! The mirror is the folder the `Core`'s `BackupStore` opens (`crate::backup_store`; on iOS the
+//! iCloud ubiquity container's `Documents/`, user-visible in the Files app; on a real device with
+//! iCloud off, `BACKUP_UNAVAILABLE`, never a silent local fallback; elsewhere a local app-data dir
+//! reported as `location: "local"`).
 //!
-//! Shared seams: `run_backup_for_did` is the "resolve root → discover PDS → CID-verified
+//! Shared seams: `run_backup_for_did` is the "open mirror → discover PDS → CID-verified
 //! sync" body the background sweep (`backup_policy`) reuses, gated on `is_backup_enabled`;
 //! `mirror_fallback_blob` backs the outbound-migration blob drain when the source PDS's
 //! `getBlob` fails (fail-closed re-verification; see its doc). Serialized types mirror
 //! `$lib/ipc` exactly: SCREAMING_SNAKE_CASE error codes, camelCase fields.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -48,11 +46,6 @@ use crate::failure::SharedFailure;
 use crate::oauth_client::OAuthClient;
 use crate::pds_client::{self, PdsClient};
 use crate::session_provider::SessionProvider;
-
-/// Dev/test override for the backup root directory. When set, backups land there
-/// (reported as `location: "local"`) regardless of platform — this is what lets the
-/// unit tests and a desktop dev build drive the full flow without iCloud.
-const BACKUP_DIR_ENV: &str = "EZPDS_BLOB_BACKUP_DIR";
 
 /// Manifest schema version (bump on breaking layout changes).
 const MANIFEST_VERSION: u32 = 1;
@@ -130,6 +123,7 @@ impl Manifest {
     }
 }
 
+use crate::backup_store::BackupFolder;
 pub use crate::backup_store::BackupLocation;
 
 /// The status readout backing the Media Backup screen.
@@ -237,17 +231,12 @@ pub fn sanitize_did(did: &str) -> String {
 
 // ── Mirror layout + manifest I/O ─────────────────────────────────────────────
 
-fn blobs_dir(root: &Path) -> PathBuf {
-    root.join("blobs")
+fn blob_name(cid: &str) -> String {
+    format!("blobs/{cid}")
 }
 
-fn blob_path(root: &Path, cid: &str) -> PathBuf {
-    blobs_dir(root).join(cid)
-}
-
-fn manifest_path(root: &Path, did: &str) -> PathBuf {
-    root.join("manifests")
-        .join(format!("{}.json", sanitize_did(did)))
+fn manifest_name(did: &str) -> String {
+    format!("manifests/{}.json", sanitize_did(did))
 }
 
 fn storage_error(context: &str, e: std::io::Error) -> BlobBackupError {
@@ -260,9 +249,8 @@ fn storage_error(context: &str, e: std::io::Error) -> BlobBackupError {
 /// unreadable one is `ManifestCorrupt` and the file is preserved — it may be the only
 /// record of blob MIME types for bytes the PDS has since lost, so it is never rebuilt
 /// over (the fail-closed posture of `ceremony-staging`).
-async fn load_manifest(root: &Path, did: &str) -> Result<Manifest, BlobBackupError> {
-    let path = manifest_path(root, did);
-    let raw = match crate::fs::read(&path).await {
+async fn load_manifest(mirror: &dyn BackupFolder, did: &str) -> Result<Manifest, BlobBackupError> {
+    let raw = match mirror.read(&manifest_name(did)).await {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Manifest::new(did)),
         Err(e) => return Err(storage_error("failed to read backup manifest", e)),
@@ -272,61 +260,30 @@ async fn load_manifest(root: &Path, did: &str) -> Result<Manifest, BlobBackupErr
     })
 }
 
-/// Persist the manifest atomically (temp file + rename in the same directory).
-#[allow(
-    clippy::expect_used,
-    reason = "the manifest path is root/<did>/..., so it always has a parent"
-)]
-async fn save_manifest(root: &Path, did: &str, manifest: &Manifest) -> Result<(), BlobBackupError> {
-    let path = manifest_path(root, did);
-    let dir = path
-        .parent()
-        .expect("manifest path always has a parent directory")
-        .to_path_buf();
-    crate::fs::create_dir_all(&dir)
-        .await
-        .map_err(|e| storage_error("failed to create manifest directory", e))?;
+async fn save_manifest(
+    mirror: &dyn BackupFolder,
+    did: &str,
+    manifest: &Manifest,
+) -> Result<(), BlobBackupError> {
     let json = serde_json::to_vec_pretty(manifest).map_err(|e| BlobBackupError::StorageError {
         message: format!("failed to encode backup manifest: {e}"),
     })?;
-    let tmp = dir.join(format!(".tmp-manifest-{}", uuid::Uuid::new_v4()));
-    crate::fs::write(&tmp, &json)
+    mirror
+        .write(&manifest_name(did), &json)
         .await
-        .map_err(|e| storage_error("failed to write backup manifest", e))?;
-    crate::fs::rename(&tmp, &path)
-        .await
-        .map_err(|e| storage_error("failed to finalize backup manifest", e))
+        .map_err(|e| storage_error("failed to write backup manifest", e))
 }
 
-/// Write verified blob bytes atomically at their CID path (temp file + rename, so a
-/// crash never leaves truncated bytes at a valid CID name — the wallet-side twin of
-/// the PDS's crash-durable `store_blob`).
-async fn write_blob(root: &Path, cid: &str, bytes: &[u8]) -> Result<(), BlobBackupError> {
-    let dir = blobs_dir(root);
-    crate::fs::create_dir_all(&dir)
+/// Write verified blob bytes under their CID.
+async fn write_blob(
+    mirror: &dyn BackupFolder,
+    cid: &str,
+    bytes: &[u8],
+) -> Result<(), BlobBackupError> {
+    mirror
+        .write(&blob_name(cid), bytes)
         .await
-        .map_err(|e| storage_error("failed to create blobs directory", e))?;
-    let tmp = dir.join(format!(".tmp-{}", uuid::Uuid::new_v4()));
-    crate::fs::write(&tmp, bytes)
-        .await
-        .map_err(|e| storage_error("failed to write blob", e))?;
-    crate::fs::rename(&tmp, blob_path(root, cid))
-        .await
-        .map_err(|e| storage_error("failed to finalize blob", e))
-}
-
-// ── Backup root resolution ───────────────────────────────────────────────────
-
-/// Resolve where the mirror lives, or `None` when no acceptable location exists: the env
-/// override (tests/dev) first, then the installed `BackupStore` (see that module for the
-/// per-platform rules, including why a real device has no local fallback).
-pub fn resolve_backup_root(core: &crate::oauth::Core) -> Option<(PathBuf, BackupLocation)> {
-    if let Ok(dir) = std::env::var(BACKUP_DIR_ENV) {
-        if !dir.is_empty() {
-            return Some((PathBuf::from(dir), BackupLocation::Local));
-        }
-    }
-    core.backup_store().root()
+        .map_err(|e| storage_error("failed to write blob", e))
 }
 
 // ── Opt-in flag ──────────────────────────────────────────────────────────────
@@ -370,13 +327,12 @@ fn store_enabled(
 /// Build the status readout from the manifest on disk.
 async fn status_core(
     core: &crate::oauth::Core,
-    root: Option<&Path>,
-    location: Option<BackupLocation>,
+    mirror: Option<&dyn BackupFolder>,
     did: &str,
 ) -> Result<BlobBackupStatus, BlobBackupError> {
-    let (backed_up_count, backed_up_bytes, last_backup_at) = match root {
-        Some(root) => {
-            let manifest = load_manifest(root, did).await?;
+    let (backed_up_count, backed_up_bytes, last_backup_at) = match mirror {
+        Some(mirror) => {
+            let manifest = load_manifest(mirror, did).await?;
             (
                 manifest.entries.len() as u64,
                 manifest.entries.iter().map(|e| e.size).sum(),
@@ -387,7 +343,7 @@ async fn status_core(
     };
     Ok(BlobBackupStatus {
         enabled: load_enabled(core, did),
-        location,
+        location: mirror.map(|m| m.location()),
         backed_up_count,
         backed_up_bytes,
         last_backup_at,
@@ -414,14 +370,14 @@ fn mirror_lock(did: &str) -> Arc<tokio::sync::Mutex<()>> {
 /// Idempotent by construction (content-addressed, immutable files); degrades per-blob.
 pub async fn run_backup_core(
     core: &crate::oauth::Core,
-    root: &Path,
+    mirror: &dyn BackupFolder,
     did: &str,
     pds_url: &str,
 ) -> Result<BlobBackupRunReport, BlobBackupError> {
     let lock = mirror_lock(did);
     let _guard = lock.lock().await;
 
-    let mut manifest = load_manifest(root, did).await?;
+    let mut manifest = load_manifest(mirror, did).await?;
     let mut known: HashMap<String, usize> = manifest
         .entries
         .iter()
@@ -469,9 +425,7 @@ pub async fn run_backup_core(
         // Present = recorded in the manifest AND the file is still there (a file the
         // user deleted in the Files app is re-fetched; an iCloud-evicted file reads
         // as absent and is harmlessly re-fetched too).
-        let file_exists = crate::fs::try_exists(blob_path(root, cid))
-            .await
-            .unwrap_or(false);
+        let file_exists = mirror.exists(&blob_name(cid)).await.unwrap_or(false);
         if known.contains_key(cid.as_str()) && file_exists {
             report.already_present += 1;
             continue;
@@ -505,7 +459,7 @@ pub async fn run_backup_core(
             continue;
         }
 
-        if let Err(e) = write_blob(root, cid, &bytes).await {
+        if let Err(e) = write_blob(mirror, cid, &bytes).await {
             report.failed.push(BlobFailure {
                 cid: cid.clone(),
                 reason: e.to_string(),
@@ -531,12 +485,12 @@ pub async fn run_backup_core(
         // Checkpoint periodically so an interrupted run resumes near where it
         // stopped (see MANIFEST_SAVE_EVERY for why not per-blob).
         if report.fetched.is_multiple_of(MANIFEST_SAVE_EVERY) {
-            save_manifest(root, did, &manifest).await?;
+            save_manifest(mirror, did, &manifest).await?;
         }
     }
 
     manifest.last_backup_at = Some(core.utc_now().to_rfc3339());
-    save_manifest(root, did, &manifest).await?;
+    save_manifest(mirror, did, &manifest).await?;
 
     report.backed_up_count = manifest.entries.len() as u64;
     report.backed_up_bytes = manifest.entries.iter().map(|e| e.size).sum();
@@ -551,17 +505,16 @@ pub async fn run_backup_core(
 /// original "download it in the Files app" guidance; a placeholder whose download fails
 /// or times out surfaces that reason instead.
 async fn read_mirrored_blob(
-    root: &Path,
+    mirror: &dyn BackupFolder,
     cid: &str,
-    store: &dyn crate::backup_store::BackupStore,
 ) -> Result<(Vec<u8>, bool), String> {
-    let path = blob_path(root, cid);
-    match crate::fs::read(&path).await {
+    let name = blob_name(cid);
+    match mirror.read(&name).await {
         Ok(bytes) => Ok((bytes, false)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            match store.materialize(&path).await {
+            match mirror.materialize(&name).await {
                 Ok(true) => {
-                    let bytes = crate::fs::read(&path).await.map_err(|e| {
+                    let bytes = mirror.read(&name).await.map_err(|e| {
                         format!("failed to read the file iCloud just downloaded: {e}")
                     })?;
                     Ok((bytes, true))
@@ -582,17 +535,16 @@ async fn read_mirrored_blob(
 /// — the PDS recomputes the same CID, so records never need rewriting. Degrades per-blob
 /// (a corrupt file, or a file with no local copy and no placeholder to download, is a
 /// report entry with guidance, never an aborted run). Evicted iCloud placeholders are
-/// downloaded on demand through `store` before reading, and counted in the report.
+/// downloaded on demand before reading, and counted in the report.
 pub async fn restore_core(
     client: &OAuthClient,
-    root: &Path,
+    mirror: &dyn BackupFolder,
     did: &str,
-    store: &dyn crate::backup_store::BackupStore,
 ) -> Result<BlobRestoreReport, BlobBackupError> {
     let lock = mirror_lock(did);
     let _guard = lock.lock().await;
 
-    let manifest = load_manifest(root, did).await?;
+    let manifest = load_manifest(mirror, did).await?;
     let mut report = BlobRestoreReport {
         manifest_count: manifest.entries.len() as u64,
         uploaded: 0,
@@ -609,7 +561,7 @@ pub async fn restore_core(
             continue;
         }
 
-        let (bytes, downloaded) = match read_mirrored_blob(root, &entry.cid, store).await {
+        let (bytes, downloaded) = match read_mirrored_blob(mirror, &entry.cid).await {
             Ok(loaded) => loaded,
             Err(reason) => {
                 report.failed.push(BlobFailure {
@@ -665,7 +617,11 @@ pub async fn restore_core(
 /// take). An undownloaded iCloud placeholder reads as `NotFound` here and the drain records the
 /// loss rather than blocking: a migration drain has no room for a foreground iCloud download, so
 /// only the user-initiated restore path materializes placeholders on demand (see `restore_core`).
-pub async fn mirror_fallback_blob(root: &Path, did: &str, cid: &str) -> Option<Vec<u8>> {
+pub async fn mirror_fallback_blob(
+    mirror: &dyn BackupFolder,
+    did: &str,
+    cid: &str,
+) -> Option<Vec<u8>> {
     let lock = mirror_lock(did);
     let _guard = lock.lock().await;
 
@@ -675,7 +631,7 @@ pub async fn mirror_fallback_blob(root: &Path, did: &str, cid: &str) -> Option<V
     }
 
     // Only serve blobs we intentionally recorded. A corrupt manifest fails closed (skip fallback).
-    let manifest = match load_manifest(root, did).await {
+    let manifest = match load_manifest(mirror, did).await {
         Ok(manifest) => manifest,
         Err(e) => {
             tracing::warn!(did = %did, cid = %cid, error = %e, "blob drain: mirror manifest unreadable; no fallback");
@@ -688,7 +644,7 @@ pub async fn mirror_fallback_blob(root: &Path, did: &str, cid: &str) -> Option<V
 
     // Read the mirrored file. NotFound = never downloaded on this device (iCloud placeholder) or
     // deleted; either way the mirror can't help this blob.
-    let bytes = match crate::fs::read(blob_path(root, cid)).await {
+    let bytes = match mirror.read(&blob_name(cid)).await {
         Ok(bytes) => bytes,
         Err(e) => {
             tracing::info!(did = %did, cid = %cid, error = %e, "blob drain: local mirror has no usable copy for this blob");
@@ -711,17 +667,22 @@ pub async fn mirror_fallback_blob(root: &Path, did: &str, cid: &str) -> Option<V
 /// backup pass would leave it. Crate-visible so the migration-drain tests (a different module) can
 /// stand up a mirror to exercise the fallback. Returns the blob's CID.
 #[cfg(test)]
-pub async fn seed_mirror_blob_for_test(root: &Path, did: &str, bytes: &[u8], mime: &str) -> String {
+pub async fn seed_mirror_blob_for_test(
+    mirror: &dyn BackupFolder,
+    did: &str,
+    bytes: &[u8],
+    mime: &str,
+) -> String {
     let cid = blob_cid(bytes);
-    write_blob(root, &cid, bytes).await.unwrap();
-    let mut manifest = load_manifest(root, did).await.unwrap();
+    write_blob(mirror, &cid, bytes).await.unwrap();
+    let mut manifest = load_manifest(mirror, did).await.unwrap();
     manifest.entries.push(ManifestEntry {
         cid: cid.clone(),
         mime_type: mime.to_string(),
         size: bytes.len() as u64,
         fetched_at: "2026-07-21T00:00:00Z".to_string(),
     });
-    save_manifest(root, did, &manifest).await.unwrap();
+    save_manifest(mirror, did, &manifest).await.unwrap();
     cid
 }
 
@@ -742,10 +703,7 @@ pub async fn get_blob_backup_status(
     core: &crate::oauth::Core,
     did: String,
 ) -> Result<BlobBackupStatus, BlobBackupError> {
-    match resolve_backup_root(core) {
-        Some((root, location)) => status_core(core, Some(&root), Some(location), &did).await,
-        None => status_core(core, None, None, &did).await,
-    }
+    status_core(core, core.backup_store().open().as_deref(), &did).await
 }
 
 /// Tauri command: flip the explicit opt-in flag. Returns the refreshed status.
@@ -758,19 +716,21 @@ pub async fn set_blob_backup_enabled(
     get_blob_backup_status(core, did).await
 }
 
-/// One incremental backup pass for `did`, resolving the mirror root, hosting PDS, and
-/// shared `PdsClient` from the app's `Core`. The shared body of the `run_blob_backup`
-/// Tauri command and the background sweep (`bg_backup::run_backup_sweep`): both need the
-/// identical "resolve root → discover PDS → run the CID-verified sync" sequence, and it
-/// reads only public sync endpoints (`listBlobs`/`getBlob`), so it needs no session.
+/// One incremental backup pass for `did`: open mirror → discover PDS → run the CID-verified
+/// sync. The shared body of the `run_blob_backup` Tauri command and the background sweep
+/// (`backup_policy`). It reads only public sync endpoints (`listBlobs`/`getBlob`), so it needs
+/// no session.
 pub async fn run_backup_for_did(
     state: &crate::oauth::Core,
     did: &str,
 ) -> Result<BlobBackupRunReport, BlobBackupError> {
-    let (root, _location) = resolve_backup_root(state).ok_or(BlobBackupError::BackupUnavailable)?;
+    let mirror = state
+        .backup_store()
+        .open()
+        .ok_or(BlobBackupError::BackupUnavailable)?;
     let pds_client = state.pds_client();
     let pds_url = hosting_pds_url(pds_client, did).await?;
-    run_backup_core(state, &root, did, &pds_url).await
+    run_backup_core(state, mirror.as_ref(), did, &pds_url).await
 }
 
 /// Tauri command: run one incremental backup sync pass for the identity. Reads only
@@ -789,9 +749,12 @@ pub async fn restore_blob_backup(
     state: &crate::oauth::Core,
     did: String,
 ) -> Result<BlobRestoreReport, BlobBackupError> {
-    let (root, _location) = resolve_backup_root(state).ok_or(BlobBackupError::BackupUnavailable)?;
+    let mirror = state
+        .backup_store()
+        .open()
+        .ok_or(BlobBackupError::BackupUnavailable)?;
     let session = SessionProvider.full_access_client(state, &did).await?;
-    restore_core(&session.client, &root, &did, state.backup_store()).await
+    restore_core(&session.client, mirror.as_ref(), &did).await
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -800,6 +763,7 @@ pub async fn restore_blob_backup(
 mod tests {
     use super::*;
     use crate::session_provider::UnlockReason;
+    use crate::test_support::MemBackupFolder;
     use httpmock::prelude::*;
 
     /// A JWT whose `exp` is far in the future — Bearer test clients need one, else
@@ -914,10 +878,10 @@ mod tests {
             })
             .await;
 
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let client = PdsClient::new();
         let core = &crate::test_support::core().with_pds_client(client);
-        let report = run_backup_core(core, dir.path(), did, &server.base_url())
+        let report = run_backup_core(core, mirror, did, &server.base_url())
             .await
             .unwrap();
 
@@ -928,28 +892,18 @@ mod tests {
         assert_eq!(report.fetched_bytes, (blob_a.len() + blob_b.len()) as u64,);
 
         // Bytes landed at their CID paths.
-        assert_eq!(
-            crate::fs::read(blob_path(dir.path(), &cid_a))
-                .await
-                .unwrap(),
-            blob_a
-        );
-        assert_eq!(
-            crate::fs::read(blob_path(dir.path(), &cid_b))
-                .await
-                .unwrap(),
-            blob_b
-        );
+        assert_eq!(mirror.get(&blob_name(&cid_a)).unwrap(), blob_a);
+        assert_eq!(mirror.get(&blob_name(&cid_b)).unwrap(), blob_b);
 
         // The manifest recorded both, with the served MIME type.
-        let manifest = load_manifest(dir.path(), did).await.unwrap();
+        let manifest = load_manifest(mirror, did).await.unwrap();
         assert_eq!(manifest.entries.len(), 2);
         let entry_b = manifest.entries.iter().find(|e| e.cid == cid_b).unwrap();
         assert_eq!(entry_b.mime_type, "image/png");
         assert!(manifest.last_backup_at.is_some());
 
         // A second pass is a no-op: everything already present, nothing re-fetched.
-        let second = run_backup_core(core, dir.path(), did, &server.base_url())
+        let second = run_backup_core(core, mirror, did, &server.base_url())
             .await
             .unwrap();
         assert_eq!(second.already_present, 2);
@@ -991,10 +945,10 @@ mod tests {
             })
             .await;
 
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let client = PdsClient::new();
         let core = &crate::test_support::core().with_pds_client(client);
-        let report = run_backup_core(core, dir.path(), did, &server.base_url())
+        let report = run_backup_core(core, mirror, did, &server.base_url())
             .await
             .unwrap();
 
@@ -1003,13 +957,9 @@ mod tests {
         assert_eq!(report.failed.len(), 1);
         assert_eq!(report.failed[0].cid, cid_listed);
         assert!(report.failed[0].reason.contains("do not match"));
-        assert!(!crate::fs::try_exists(blob_path(dir.path(), &cid_listed))
-            .await
-            .unwrap());
-        assert!(crate::fs::try_exists(blob_path(dir.path(), &cid_good))
-            .await
-            .unwrap());
-        let manifest = load_manifest(dir.path(), did).await.unwrap();
+        assert!(mirror.get(&blob_name(&cid_listed)).is_none());
+        assert!(mirror.get(&blob_name(&cid_good)).is_some());
+        let manifest = load_manifest(mirror, did).await.unwrap();
         assert_eq!(manifest.entries.len(), 1);
         assert_eq!(manifest.entries[0].cid, cid_good);
     }
@@ -1035,20 +985,18 @@ mod tests {
             })
             .await;
 
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let client = PdsClient::new();
         let core = &crate::test_support::core().with_pds_client(client);
-        run_backup_core(core, dir.path(), did, &server.base_url())
+        run_backup_core(core, mirror, did, &server.base_url())
             .await
             .unwrap();
         assert_eq!(get_mock.calls_async().await, 1);
 
         // Simulate the user deleting the file in the Files app; the manifest entry
         // remains but the pass must re-fetch the bytes.
-        crate::fs::remove_file(blob_path(dir.path(), &cid))
-            .await
-            .unwrap();
-        let report = run_backup_core(core, dir.path(), did, &server.base_url())
+        mirror.remove(&blob_name(&cid));
+        let report = run_backup_core(core, mirror, did, &server.base_url())
             .await
             .unwrap();
         assert_eq!(report.fetched, 1);
@@ -1057,18 +1005,14 @@ mod tests {
 
     #[tokio::test]
     async fn corrupt_manifest_fails_closed() {
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let did = "did:plc:corruptmanifest";
-        let path = manifest_path(dir.path(), did);
-        crate::fs::create_dir_all(path.parent().unwrap())
-            .await
-            .unwrap();
-        crate::fs::write(&path, b"{not json").await.unwrap();
+        mirror.put(&manifest_name(did), b"{not json");
 
-        let err = load_manifest(dir.path(), did).await.unwrap_err();
+        let err = load_manifest(mirror, did).await.unwrap_err();
         assert!(matches!(err, BlobBackupError::ManifestCorrupt { .. }));
         // The corrupt file is preserved, never rebuilt over.
-        assert!(crate::fs::try_exists(&path).await.unwrap());
+        assert_eq!(mirror.get(&manifest_name(did)).unwrap(), b"{not json");
     }
 
     // ── Restore pass ───────────────────────────────────────────────────────
@@ -1080,8 +1024,8 @@ mod tests {
         let blob = b"restore me".to_vec();
         let cid = blob_cid(&blob);
 
-        let dir = tempfile::tempdir().unwrap();
-        write_blob(dir.path(), &cid, &blob).await.unwrap();
+        let mirror = &MemBackupFolder::default();
+        write_blob(mirror, &cid, &blob).await.unwrap();
         let manifest = Manifest {
             version: MANIFEST_VERSION,
             did: did.to_string(),
@@ -1102,7 +1046,7 @@ mod tests {
                 },
             ],
         };
-        save_manifest(dir.path(), did, &manifest).await.unwrap();
+        save_manifest(mirror, did, &manifest).await.unwrap();
 
         let upload_mock = server
             .mock_async(|when, then| {
@@ -1120,14 +1064,7 @@ mod tests {
             OAuthClient::new_bearer(make_bearer_jwt(), String::new(), server.base_url()).unwrap();
         // The absent entry has no placeholder here, so the default fake reports it
         // genuinely missing (Ok(false)) — the pre-materialization behavior, unchanged.
-        let report = restore_core(
-            &client,
-            dir.path(),
-            did,
-            &crate::test_support::FakeBackupStore::default(),
-        )
-        .await
-        .unwrap();
+        let report = restore_core(&client, mirror, did).await.unwrap();
 
         assert_eq!(report.manifest_count, 2);
         assert_eq!(report.uploaded, 1);
@@ -1143,9 +1080,9 @@ mod tests {
         let did = "did:plc:restorecorrupt";
         let cid = blob_cid(b"the original");
 
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         // The file at the CID path no longer hashes to the CID (bitrot / tampering).
-        write_blob(dir.path(), &cid, b"rotten bytes").await.unwrap();
+        write_blob(mirror, &cid, b"rotten bytes").await.unwrap();
         let manifest = Manifest {
             version: MANIFEST_VERSION,
             did: did.to_string(),
@@ -1157,7 +1094,7 @@ mod tests {
                 fetched_at: "2026-07-20T00:00:00Z".to_string(),
             }],
         };
-        save_manifest(dir.path(), did, &manifest).await.unwrap();
+        save_manifest(mirror, did, &manifest).await.unwrap();
 
         let upload_mock = server
             .mock_async(|when, then| {
@@ -1169,14 +1106,7 @@ mod tests {
 
         let client =
             OAuthClient::new_bearer(make_bearer_jwt(), String::new(), server.base_url()).unwrap();
-        let report = restore_core(
-            &client,
-            dir.path(),
-            did,
-            &crate::test_support::FakeBackupStore::default(),
-        )
-        .await
-        .unwrap();
+        let report = restore_core(&client, mirror, did).await.unwrap();
 
         assert_eq!(report.uploaded, 0);
         assert_eq!(report.failed.len(), 1);
@@ -1194,9 +1124,9 @@ mod tests {
         let cid_a = blob_cid(&blob_a);
         let cid_b = blob_cid(&blob_b);
 
-        let dir = tempfile::tempdir().unwrap();
-        write_blob(dir.path(), &cid_a, &blob_a).await.unwrap();
-        write_blob(dir.path(), &cid_b, &blob_b).await.unwrap();
+        let mirror = &MemBackupFolder::default();
+        write_blob(mirror, &cid_a, &blob_a).await.unwrap();
+        write_blob(mirror, &cid_b, &blob_b).await.unwrap();
         let manifest = Manifest {
             version: MANIFEST_VERSION,
             did: did.to_string(),
@@ -1216,7 +1146,7 @@ mod tests {
                 },
             ],
         };
-        save_manifest(dir.path(), did, &manifest).await.unwrap();
+        save_manifest(mirror, did, &manifest).await.unwrap();
 
         // First upload is refused (e.g. over quota), second succeeds.
         server
@@ -1241,14 +1171,7 @@ mod tests {
 
         let client =
             OAuthClient::new_bearer(make_bearer_jwt(), String::new(), server.base_url()).unwrap();
-        let report = restore_core(
-            &client,
-            dir.path(),
-            did,
-            &crate::test_support::FakeBackupStore::default(),
-        )
-        .await
-        .unwrap();
+        let report = restore_core(&client, mirror, did).await.unwrap();
 
         assert_eq!(report.uploaded, 1);
         assert_eq!(report.failed.len(), 1);
@@ -1265,7 +1188,7 @@ mod tests {
         let blob = b"evicted media the device offloaded".to_vec();
         let cid = blob_cid(&blob);
 
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let manifest = Manifest {
             version: MANIFEST_VERSION,
             did: did.to_string(),
@@ -1277,11 +1200,9 @@ mod tests {
                 fetched_at: "2026-07-20T00:00:00Z".to_string(),
             }],
         };
-        save_manifest(dir.path(), did, &manifest).await.unwrap();
+        save_manifest(mirror, did, &manifest).await.unwrap();
         // The file is genuinely absent before restore runs.
-        assert!(!crate::fs::try_exists(blob_path(dir.path(), &cid))
-            .await
-            .unwrap());
+        assert!(mirror.get(&blob_name(&cid)).is_none());
 
         let upload_mock = server
             .mock_async(|when, then| {
@@ -1296,11 +1217,8 @@ mod tests {
 
         let client =
             OAuthClient::new_bearer(make_bearer_jwt(), String::new(), server.base_url()).unwrap();
-        let materializer = crate::test_support::FakeBackupStore::default();
-        materializer.evicted(&cid, &blob);
-        let report = restore_core(&client, dir.path(), did, &materializer)
-            .await
-            .unwrap();
+        mirror.evicted(&blob_name(&cid), &blob);
+        let report = restore_core(&client, mirror, did).await.unwrap();
 
         assert_eq!(report.uploaded, 1);
         assert_eq!(report.downloaded_from_icloud, 1);
@@ -1316,7 +1234,7 @@ mod tests {
         let did = "did:plc:trulygone";
         let cid = blob_cid(b"never on this device");
 
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let manifest = Manifest {
             version: MANIFEST_VERSION,
             did: did.to_string(),
@@ -1328,7 +1246,7 @@ mod tests {
                 fetched_at: "2026-07-20T00:00:00Z".to_string(),
             }],
         };
-        save_manifest(dir.path(), did, &manifest).await.unwrap();
+        save_manifest(mirror, did, &manifest).await.unwrap();
 
         let upload_mock = server
             .mock_async(|when, then| {
@@ -1340,14 +1258,7 @@ mod tests {
 
         let client =
             OAuthClient::new_bearer(make_bearer_jwt(), String::new(), server.base_url()).unwrap();
-        let report = restore_core(
-            &client,
-            dir.path(),
-            did,
-            &crate::test_support::FakeBackupStore::default(),
-        )
-        .await
-        .unwrap();
+        let report = restore_core(&client, mirror, did).await.unwrap();
 
         assert_eq!(report.uploaded, 0);
         assert_eq!(report.downloaded_from_icloud, 0);
@@ -1364,7 +1275,7 @@ mod tests {
         let did = "did:plc:downloadstall";
         let cid = blob_cid(b"stuck in the cloud");
 
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let manifest = Manifest {
             version: MANIFEST_VERSION,
             did: did.to_string(),
@@ -1376,7 +1287,7 @@ mod tests {
                 fetched_at: "2026-07-20T00:00:00Z".to_string(),
             }],
         };
-        save_manifest(dir.path(), did, &manifest).await.unwrap();
+        save_manifest(mirror, did, &manifest).await.unwrap();
 
         let client = OAuthClient::new_bearer(
             make_bearer_jwt(),
@@ -1384,11 +1295,11 @@ mod tests {
             "http://127.0.0.1:1".to_string(),
         )
         .unwrap();
-        let materializer = crate::test_support::FakeBackupStore::default();
-        materializer.evicted_failing(&cid, "iCloud did not finish downloading within 90s");
-        let report = restore_core(&client, dir.path(), did, &materializer)
-            .await
-            .unwrap();
+        mirror.evicted_failing(
+            &blob_name(&cid),
+            "iCloud did not finish downloading within 90s",
+        );
+        let report = restore_core(&client, mirror, did).await.unwrap();
 
         assert_eq!(report.uploaded, 0);
         assert_eq!(report.downloaded_from_icloud, 0);
@@ -1405,7 +1316,7 @@ mod tests {
         let did = "did:plc:corruptdownload";
         let cid = blob_cid(b"the original media");
 
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let manifest = Manifest {
             version: MANIFEST_VERSION,
             did: did.to_string(),
@@ -1417,7 +1328,7 @@ mod tests {
                 fetched_at: "2026-07-20T00:00:00Z".to_string(),
             }],
         };
-        save_manifest(dir.path(), did, &manifest).await.unwrap();
+        save_manifest(mirror, did, &manifest).await.unwrap();
 
         let upload_mock = server
             .mock_async(|when, then| {
@@ -1430,11 +1341,8 @@ mod tests {
         let client =
             OAuthClient::new_bearer(make_bearer_jwt(), String::new(), server.base_url()).unwrap();
         // The fake "downloads" bytes that do NOT hash to the manifest CID.
-        let materializer = crate::test_support::FakeBackupStore::default();
-        materializer.evicted(&cid, b"corrupted replacement bytes");
-        let report = restore_core(&client, dir.path(), did, &materializer)
-            .await
-            .unwrap();
+        mirror.evicted(&blob_name(&cid), b"corrupted replacement bytes");
+        let report = restore_core(&client, mirror, did).await.unwrap();
 
         assert_eq!(report.downloaded_from_icloud, 1);
         assert_eq!(report.uploaded, 0);
@@ -1448,12 +1356,10 @@ mod tests {
     #[tokio::test]
     async fn status_reports_manifest_totals_and_flag() {
         let core = &crate::test_support::core();
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let did = "did:plc:statustest";
 
-        let empty = status_core(core, Some(dir.path()), Some(BackupLocation::Local), did)
-            .await
-            .unwrap();
+        let empty = status_core(core, Some(mirror), did).await.unwrap();
         assert!(!empty.enabled);
         assert_eq!(empty.backed_up_count, 0);
         assert_eq!(empty.backed_up_bytes, 0);
@@ -1478,12 +1384,10 @@ mod tests {
                 },
             ],
         };
-        save_manifest(dir.path(), did, &manifest).await.unwrap();
+        save_manifest(mirror, did, &manifest).await.unwrap();
         store_enabled(core, did, true).unwrap();
 
-        let status = status_core(core, Some(dir.path()), Some(BackupLocation::Local), did)
-            .await
-            .unwrap();
+        let status = status_core(core, Some(mirror), did).await.unwrap();
         assert!(status.enabled);
         assert_eq!(status.backed_up_count, 2);
         assert_eq!(status.backed_up_bytes, 1000);
@@ -1493,9 +1397,28 @@ mod tests {
         );
 
         // No location at all (iOS with iCloud off): totals are zero, not an error.
-        let unavailable = status_core(core, None, None, did).await.unwrap();
+        let unavailable = status_core(core, None, did).await.unwrap();
         assert!(unavailable.location.is_none());
         assert_eq!(unavailable.backed_up_count, 0);
+    }
+
+    #[tokio::test]
+    async fn status_reads_the_folder_the_store_opens() {
+        let (core, fakes) = crate::test_support::core_with_fakes();
+        let did = "did:plc:openstore";
+        let status = get_blob_backup_status(&core, did.to_string())
+            .await
+            .unwrap();
+        assert!(status.location.is_none());
+
+        let mirror = std::sync::Arc::new(MemBackupFolder::default());
+        seed_mirror_blob_for_test(mirror.as_ref(), did, b"media", "image/png").await;
+        fakes.backup.set_folder(Some(mirror));
+        let status = get_blob_backup_status(&core, did.to_string())
+            .await
+            .unwrap();
+        assert_eq!(status.location, Some(BackupLocation::Local));
+        assert_eq!(status.backed_up_count, 1);
     }
 
     #[test]
@@ -1513,65 +1436,63 @@ mod tests {
 
     #[tokio::test]
     async fn mirror_fallback_returns_verified_backed_up_bytes() {
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let did = "did:plc:fallbackhit";
         let bytes = b"the media the source PDS lost".to_vec();
-        let cid = seed_mirror_blob_for_test(dir.path(), did, &bytes, "image/png").await;
+        let cid = seed_mirror_blob_for_test(mirror, did, &bytes, "image/png").await;
 
-        let recovered = mirror_fallback_blob(dir.path(), did, &cid).await;
+        let recovered = mirror_fallback_blob(mirror, did, &cid).await;
         assert_eq!(recovered.as_deref(), Some(bytes.as_slice()));
     }
 
     #[tokio::test]
     async fn mirror_fallback_misses_when_cid_is_not_in_the_manifest() {
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let did = "did:plc:notbackedup";
         // A CID the account references but was never backed up.
         let cid = blob_cid(b"never mirrored");
-        assert!(mirror_fallback_blob(dir.path(), did, &cid).await.is_none());
+        assert!(mirror_fallback_blob(mirror, did, &cid).await.is_none());
     }
 
     #[tokio::test]
     async fn mirror_fallback_misses_when_the_file_is_absent() {
         // The manifest names the blob but the file is not on this device (an undownloaded iCloud
         // placeholder, or one the user deleted in the Files app).
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let did = "did:plc:placeholder";
         let bytes = b"recorded but not downloaded".to_vec();
-        let cid = seed_mirror_blob_for_test(dir.path(), did, &bytes, "video/mp4").await;
-        crate::fs::remove_file(blob_path(dir.path(), &cid))
-            .await
-            .unwrap();
+        let cid = seed_mirror_blob_for_test(mirror, did, &bytes, "video/mp4").await;
+        mirror.remove(&blob_name(&cid));
 
-        assert!(mirror_fallback_blob(dir.path(), did, &cid).await.is_none());
+        assert!(mirror_fallback_blob(mirror, did, &cid).await.is_none());
     }
 
     #[tokio::test]
     async fn mirror_fallback_refuses_a_corrupt_mirror_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let did = "did:plc:corruptfallback";
         let cid = blob_cid(b"the original bytes");
         // Manifest records the CID, but the file at that path no longer hashes to it (bitrot).
-        write_blob(dir.path(), &cid, b"rotten replacement")
+        write_blob(mirror, &cid, b"rotten replacement")
             .await
             .unwrap();
-        let mut manifest = load_manifest(dir.path(), did).await.unwrap();
+        let mut manifest = load_manifest(mirror, did).await.unwrap();
         manifest.entries.push(ManifestEntry {
             cid: cid.clone(),
             mime_type: "image/jpeg".to_string(),
             size: 18,
             fetched_at: "2026-07-21T00:00:00Z".to_string(),
         });
-        save_manifest(dir.path(), did, &manifest).await.unwrap();
+        save_manifest(mirror, did, &manifest).await.unwrap();
 
-        assert!(mirror_fallback_blob(dir.path(), did, &cid).await.is_none());
+        assert!(mirror_fallback_blob(mirror, did, &cid).await.is_none());
     }
 
     #[tokio::test]
     async fn mirror_fallback_rejects_an_unsafe_cid() {
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let did = "did:plc:unsafe";
-        assert!(mirror_fallback_blob(dir.path(), did, "../../etc/passwd")
+        assert!(mirror_fallback_blob(mirror, did, "../../etc/passwd")
             .await
             .is_none());
     }

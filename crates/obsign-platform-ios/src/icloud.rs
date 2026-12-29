@@ -4,11 +4,17 @@
 //! The rules (see `obsign_core::backup_store` for why): the iCloud Drive ubiquity container
 //! when the user has iCloud Drive on; on a real device with it off, **no** location; on every
 //! other target (macOS, the Simulator), the local folder the shell supplies, so the surface
-//! stays exercisable off-device.
+//! stays exercisable off-device. Either way the open mirror is a [`DirFolder`].
 
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use obsign_core::backup_store::{BackupLocation, BackupStore, Materialize};
+use obsign_core::backup_store::{BackupFolder, BackupIo, BackupLocation, BackupStore, Materialize};
+
+/// Dev override for the mirror folder: when set, backups land there (reported as `local`) on any
+/// platform, so a desktop build can drive the full flow without iCloud.
+const BACKUP_DIR_ENV: &str = "EZPDS_BLOB_BACKUP_DIR";
 
 pub struct ICloudBackupStore {
     /// The off-device fallback folder (an app-data directory). Never used on a real device.
@@ -23,7 +29,17 @@ impl ICloudBackupStore {
 }
 
 impl BackupStore for ICloudBackupStore {
+    fn open(&self) -> Option<Arc<dyn BackupFolder>> {
+        let (root, location) = self.root()?;
+        Some(Arc::new(DirFolder { root, location }))
+    }
+}
+
+impl ICloudBackupStore {
     fn root(&self) -> Option<(PathBuf, BackupLocation)> {
+        if let Some(dir) = std::env::var_os(BACKUP_DIR_ENV).filter(|dir| !dir.is_empty()) {
+            return Some((PathBuf::from(dir), BackupLocation::Local));
+        }
         if let Some(dir) = ubiquity_documents_dir() {
             return Some((dir, BackupLocation::Icloud));
         }
@@ -38,20 +54,54 @@ impl BackupStore for ICloudBackupStore {
                 .map(|dir| (dir, BackupLocation::Local))
         }
     }
+}
 
-    fn materialize<'a>(&'a self, path: &'a Path) -> Materialize<'a> {
+/// A mirror folder that is a directory on disk.
+struct DirFolder {
+    root: PathBuf,
+    location: BackupLocation,
+}
+
+impl BackupFolder for DirFolder {
+    fn location(&self) -> BackupLocation {
+        self.location
+    }
+
+    fn read<'a>(&'a self, name: &'a str) -> BackupIo<'a, Vec<u8>> {
+        Box::pin(tokio::fs::read(self.root.join(name)))
+    }
+
+    fn write<'a>(&'a self, name: &'a str, bytes: &'a [u8]) -> BackupIo<'a, ()> {
+        Box::pin(write_atomically(self.root.join(name), bytes))
+    }
+
+    fn exists<'a>(&'a self, name: &'a str) -> BackupIo<'a, bool> {
+        Box::pin(tokio::fs::try_exists(self.root.join(name)))
+    }
+
+    fn materialize<'a>(&'a self, name: &'a str) -> Materialize<'a> {
         Box::pin(async move {
             #[cfg(target_os = "ios")]
             {
-                icloud_materialize(path).await
+                icloud_materialize(&self.root.join(name)).await
             }
             #[cfg(not(target_os = "ios"))]
             {
-                let _ = path;
+                let _ = name;
                 Ok(false)
             }
         })
     }
+}
+
+/// Write a uniquely named temp file beside `path`, then rename it into place. Unique because two
+/// identities' passes can write the same content-addressed blob at once.
+async fn write_atomically(path: PathBuf, bytes: &[u8]) -> io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    tokio::fs::create_dir_all(dir).await?;
+    let tmp = dir.join(format!(".tmp-{}", uuid::Uuid::new_v4()));
+    tokio::fs::write(&tmp, bytes).await?;
+    tokio::fs::rename(&tmp, &path).await
 }
 
 /// The app's iCloud Drive ubiquity container `Documents/` directory, if available.
@@ -88,7 +138,7 @@ const MATERIALIZE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from
 
 /// iOS: if `path` has an evicted `.{name}.icloud` placeholder, ask iCloud to download it
 /// and poll (bounded) until the real file appears at `path`. Contract per
-/// `BackupStore::materialize`.
+/// `BackupFolder::materialize`.
 #[cfg(target_os = "ios")]
 async fn icloud_materialize(path: &Path) -> Result<bool, String> {
     let Some(placeholder) = icloud_placeholder_path(path) else {
@@ -146,4 +196,49 @@ fn start_downloading_ubiquitous_item(path: &Path) -> Result<(), String> {
     manager
         .startDownloadingUbiquitousItemAtURL_error(&url)
         .map_err(|e| format!("failed to start iCloud download: {e:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(dir: &tempfile::TempDir) -> Arc<dyn BackupFolder> {
+        ICloudBackupStore::new(Some(dir.path().join("mirror")))
+            .open()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn write_creates_the_folder_replaces_and_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = folder(&dir);
+        assert_eq!(folder.location(), BackupLocation::Local);
+
+        folder.write("blobs/a", b"one").await.unwrap();
+        folder.write("blobs/a", b"two").await.unwrap();
+
+        assert_eq!(folder.read("blobs/a").await.unwrap(), b"two");
+        assert!(folder.exists("blobs/a").await.unwrap());
+        // The on-disk layout is what existing mirrors already hold.
+        let names: Vec<_> = std::fs::read_dir(dir.path().join("mirror/blobs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["a"]);
+    }
+
+    #[tokio::test]
+    async fn a_missing_file_reads_as_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = folder(&dir);
+        let err = folder.read("repo/none.json").await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert!(!folder.exists("repo/none.json").await.unwrap());
+        assert_eq!(folder.materialize("repo/none.json").await, Ok(false));
+    }
+
+    #[test]
+    fn no_folder_means_no_mirror() {
+        assert!(ICloudBackupStore::new(None).open().is_none());
+    }
 }

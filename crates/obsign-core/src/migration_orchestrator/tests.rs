@@ -730,8 +730,8 @@ async fn test_transfer_repo_falls_back_to_local_mirror_on_source_failure() {
     let did = "did:plc:repomirrorfallback";
 
     // Seed a local mirror with a valid snapshot, as a completed repo-backup pass would leave it.
-    let mirror = tempfile::tempdir().unwrap();
-    let car = crate::repo_backup::seed_mirror_repo_for_test(mirror.path(), did).await;
+    let mirror = &crate::test_support::MemBackupFolder::default();
+    let car = crate::repo_backup::seed_mirror_repo_for_test(mirror, did).await;
 
     // The source PDS permanently 500s getRepo (the repo twin of the observed migration fault).
     let source = MockServer::start();
@@ -756,7 +756,7 @@ async fn test_transfer_repo_falls_back_to_local_mirror_on_source_failure() {
         &dest_client,
         &source.base_url(),
         did,
-        Some(mirror.path()),
+        Some(mirror),
     )
     .await;
 
@@ -783,8 +783,8 @@ async fn test_transfer_repo_falls_back_to_local_mirror_on_source_failure() {
 #[ignore] // Requires socket binding; ignore in sandboxed environments
 async fn test_transfer_repo_rate_limited_never_falls_back_to_mirror() {
     let did = "did:plc:repomirrorratelimit";
-    let mirror = tempfile::tempdir().unwrap();
-    crate::repo_backup::seed_mirror_repo_for_test(mirror.path(), did).await;
+    let mirror = &crate::test_support::MemBackupFolder::default();
+    crate::repo_backup::seed_mirror_repo_for_test(mirror, did).await;
 
     let source = MockServer::start();
     source.mock(|when, then| {
@@ -808,7 +808,7 @@ async fn test_transfer_repo_rate_limited_never_falls_back_to_mirror() {
         &dest_client,
         &source.base_url(),
         did,
-        Some(mirror.path()),
+        Some(mirror),
     )
     .await;
 
@@ -834,7 +834,7 @@ async fn test_transfer_repo_preserves_source_failure_with_empty_mirror() {
     let did = "did:plc:repomirrormiss";
 
     // An empty mirror (no snapshot seeded for this DID).
-    let mirror = tempfile::tempdir().unwrap();
+    let mirror = &crate::test_support::MemBackupFolder::default();
 
     let source = MockServer::start();
     let get_repo = source.mock(|when, then| {
@@ -857,7 +857,7 @@ async fn test_transfer_repo_preserves_source_failure_with_empty_mirror() {
         &dest_client,
         &source.base_url(),
         did,
-        Some(mirror.path()),
+        Some(mirror),
     )
     .await;
 
@@ -1114,9 +1114,8 @@ async fn test_drain_falls_back_to_local_mirror_on_source_failure() {
     let blob = b"media the source PDS lost but the wallet backed up".to_vec();
 
     // Seed a local mirror with the verified blob, as a completed backup pass would leave it.
-    let mirror = tempfile::tempdir().unwrap();
-    let cid =
-        crate::blob_backup::seed_mirror_blob_for_test(mirror.path(), did, &blob, "image/png").await;
+    let mirror = &crate::test_support::MemBackupFolder::default();
+    let cid = crate::blob_backup::seed_mirror_blob_for_test(mirror, did, &blob, "image/png").await;
 
     // The source PDS permanently 500s getBlob for this CID (the observed real-migration fault).
     let source = MockServer::start();
@@ -1161,7 +1160,7 @@ async fn test_drain_falls_back_to_local_mirror_on_source_failure() {
         &dest_client,
         Some(&source.base_url()),
         did,
-        Some(mirror.path()),
+        Some(mirror),
     )
     .await
     .expect("drain completes by recovering the blob from the mirror");
@@ -1190,7 +1189,7 @@ async fn test_drain_records_loss_when_mirror_lacks_the_blob() {
     let did = "did:plc:mirrormiss";
 
     // An empty mirror (no manifest entry for the failing CID).
-    let mirror = tempfile::tempdir().unwrap();
+    let mirror = &crate::test_support::MemBackupFolder::default();
 
     let source = MockServer::start();
     source.mock(|when, then| {
@@ -1216,7 +1215,7 @@ async fn test_drain_records_loss_when_mirror_lacks_the_blob() {
         &dest_client,
         Some(&source.base_url()),
         did,
-        Some(mirror.path()),
+        Some(mirror),
     )
     .await
     .expect("drain degrades per-blob rather than erroring");

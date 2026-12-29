@@ -18,6 +18,10 @@ tracing = { workspace = true }
 security-framework = { workspace = true, features = ["OSX_10_12"] }
 # The enclave signer's DER → raw `r||s` signature decoding.
 p256 = { workspace = true }
+# The mirror folder's file I/O, and polling for an evicted file to come back (`icloud.rs`).
+tokio = { workspace = true, features = ["fs"] }
+# Unique temp-file names for its atomic writes.
+uuid = { workspace = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 # The iCloud Drive ubiquity container and the evicted-placeholder download (`icloud.rs`);
@@ -31,9 +35,8 @@ block2 = { workspace = true }
 # "Unmetered only": SCNetworkReachability's IS_WWAN flag, since a BGProcessingTaskRequest
 # can't require an unmetered link.
 system-configuration = { workspace = true }
-# Polling for an evicted file to come back.
-tokio = { workspace = true, features = ["fs"] }
 
 [target.'cfg(target_vendor = "apple")'.dev-dependencies]
 # The host tests seed the core's in-memory `KeyStore` to drive the enclave fast path.
 obsign-core = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }

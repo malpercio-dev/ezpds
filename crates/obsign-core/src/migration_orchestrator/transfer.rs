@@ -3,13 +3,14 @@
 //! Data transfer steps: repo, blobs, preferences, and the `verify_import` completeness gate.
 
 use super::*;
+use crate::backup_store::BackupFolder;
 
 // ── transfer_repo ──────────────────────────────────────────────────
 
 /// Pure core: fetch the source repo CAR (auth:none) and import it into the destination
 /// (Bearer). Extracted for unit testability with mocked servers.
 ///
-/// `mirror_root`, when present, is the wallet's local iCloud repo mirror. If the source PDS can't
+/// `mirror`, when present, is the wallet's local iCloud repo mirror. If the source PDS can't
 /// serve `getRepo` (the repo twin of the observed blob-drain fault), the transfer falls back to the
 /// mirror's snapshot before giving up — content addressing makes that substitution trustless
 /// (`repo_backup::mirror_repo_car` re-validates the CAR against the DID and returns `None` on any
@@ -23,7 +24,7 @@ pub(super) async fn transfer_repo_impl(
     dest_client: &OAuthClient,
     source_pds_url: &str,
     did: &str,
-    mirror_root: Option<&Path>,
+    mirror: Option<&dyn BackupFolder>,
 ) -> Result<(), MigrationError> {
     // 1. Fetch repository CAR from source; on a source getRepo failure, fall back to the local
     //    iCloud mirror before giving up.
@@ -42,8 +43,8 @@ pub(super) async fn transfer_repo_impl(
             // copy stands in for the bytes the source can't serve. `mirror_repo_car` is fail-closed
             // (revalidates, returns None on a missing/undownloaded/rotten snapshot), so the original
             // source failure is preserved unchanged whenever no trustworthy snapshot exists.
-            match mirror_root {
-                Some(root) => match crate::repo_backup::mirror_repo_car(root, did).await {
+            match mirror {
+                Some(mirror) => match crate::repo_backup::mirror_repo_car(mirror, did).await {
                     Some(car) => {
                         tracing::info!(did = %did, "transfer_repo: recovered the repo snapshot from the local mirror after a source getRepo failure");
                         car
@@ -112,7 +113,7 @@ pub async fn transfer_repo(state: &crate::oauth::Core, did: String) -> Result<()
     // Resolve the local repo mirror, if this device has one. When present the transfer falls back to
     // it for a source PDS that can't serve getRepo (the repo twin of the blob drain's fallback);
     // when absent the transfer behaves as before.
-    let mirror_root = crate::blob_backup::resolve_backup_root(state).map(|(root, _location)| root);
+    let mirror = state.backup_store().open();
 
     // Fetch source CAR + import into destination (pure core, unit-tested).
     transfer_repo_impl(
@@ -120,7 +121,7 @@ pub async fn transfer_repo(state: &crate::oauth::Core, did: String) -> Result<()
         &dest_client,
         &source_pds_url,
         &did,
-        mirror_root.as_deref(),
+        mirror.as_deref(),
     )
     .await?;
 
@@ -162,7 +163,7 @@ pub(super) enum BlobOrigin {
 /// failed (and the last server error) so the caller can fold it into the loss manifest instead of
 /// aborting the whole drain.
 ///
-/// `mirror_root`, when present, is the local blob-backup mirror. If the source PDS can't serve the
+/// `mirror`, when present, is the local blob-backup mirror. If the source PDS can't serve the
 /// blob (the observed real-migration fault: metadata present, `getBlob` 500s), the drain falls back
 /// to the mirror before recording a loss — content addressing makes that substitution trustless, so
 /// a backed-up user's dead source blob becomes a non-event. The mirror is consulted only for the
@@ -173,14 +174,14 @@ pub(super) async fn transfer_one_blob(
     source_pds_url: Option<&str>,
     did: &str,
     blob: &crate::pds_client::MissingBlob,
-    mirror_root: Option<&Path>,
+    mirror: Option<&dyn BackupFolder>,
 ) -> Result<BlobOrigin, BlobLoss> {
     // No source at all (disaster recovery): the mirror IS the source. Skip the doomed
     // fetch retries and read the CID-verified backup copy directly.
     let Some(source_pds_url) = source_pds_url else {
-        return match mirror_root {
-            Some(root) => {
-                match crate::blob_backup::mirror_fallback_blob(root, did, &blob.cid).await {
+        return match mirror {
+            Some(mirror) => {
+                match crate::blob_backup::mirror_fallback_blob(mirror, did, &blob.cid).await {
                     Some(bytes) => {
                         upload_blob_with_retries(
                             dest_client,
@@ -221,9 +222,10 @@ pub(super) async fn transfer_one_blob(
                 // Source PDS is out of retries. Before declaring the blob lost, try the local
                 // mirror: content addressing lets a verified backup copy stand in for the bytes the
                 // source can't serve.
-                match mirror_root {
-                    Some(root) => {
-                        match crate::blob_backup::mirror_fallback_blob(root, did, &blob.cid).await {
+                match mirror {
+                    Some(mirror) => {
+                        match crate::blob_backup::mirror_fallback_blob(mirror, did, &blob.cid).await
+                        {
                             Some(bytes) => break (bytes, BlobOrigin::LocalMirror),
                             None => {
                                 tracing::error!(did = %did, cid = %blob.cid, attempts = attempt, error = %e, "fetch_blob exhausted retries and the local mirror has no usable copy; recording blob loss");
@@ -305,7 +307,7 @@ pub(super) async fn upload_blob_with_retries(
 /// empty `Vec`. Only `list_missing_blobs` itself failing — we can't even enumerate, so no manifest
 /// is possible — aborts hard with `BlobTransferFailed`, still WITHOUT advancing the phase.
 ///
-/// `mirror_root`, when present, is the wallet's local blob mirror: a blob the source PDS can't serve
+/// `mirror`, when present, is the wallet's local blob mirror: a blob the source PDS can't serve
 /// is recovered from it before being recorded as lost (see `transfer_one_blob`), shrinking the loss
 /// manifest — ideally to empty — for backed-up users.
 pub(super) async fn drain_missing_blobs(
@@ -313,7 +315,7 @@ pub(super) async fn drain_missing_blobs(
     dest_client: &OAuthClient,
     source_pds_url: Option<&str>,
     did: &str,
-    mirror_root: Option<&Path>,
+    mirror: Option<&dyn BackupFolder>,
 ) -> Result<Vec<BlobLoss>, MigrationError> {
     let mut cursor: Option<String> = None;
     let mut losses: Vec<BlobLoss> = Vec::new();
@@ -361,15 +363,8 @@ pub(super) async fn drain_missing_blobs(
 
         for blob in pending {
             tracing::debug!(did = %did, cid = %blob.cid, "transferring blob");
-            match transfer_one_blob(
-                pds_client,
-                dest_client,
-                source_pds_url,
-                did,
-                blob,
-                mirror_root,
-            )
-            .await
+            match transfer_one_blob(pds_client, dest_client, source_pds_url, did, blob, mirror)
+                .await
             {
                 Ok(BlobOrigin::LocalMirror) => recovered_from_mirror += 1,
                 Ok(BlobOrigin::SourcePds) => {}
@@ -434,7 +429,7 @@ pub async fn transfer_blobs(
     // Resolve the local blob mirror, if this device has one. When present the drain falls back to it
     // for any blob the source PDS can't serve (the observed real-migration fault), turning a dead
     // source blob into a non-event for backed-up users; when absent the drain behaves as before.
-    let mirror_root = crate::blob_backup::resolve_backup_root(state).map(|(root, _location)| root);
+    let mirror = state.backup_store().open();
 
     // Drain the missing-blob set. A hard enumerate failure propagates as BlobTransferFailed.
     let losses = drain_missing_blobs(
@@ -442,7 +437,7 @@ pub async fn transfer_blobs(
         &dest_client,
         source_pds_url.as_deref(),
         &did,
-        mirror_root.as_deref(),
+        mirror.as_deref(),
     )
     .await?;
 

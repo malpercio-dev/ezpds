@@ -98,7 +98,6 @@ use crate::oauth_client::OAuthClient;
 use crate::pds_capabilities::ServerCapabilities;
 use ceremony_journal::JournalStore;
 use serde::Serialize;
-use std::path::Path;
 use std::sync::Arc;
 
 // ── Phase enum ─────────────────────────────────────────────────────────────

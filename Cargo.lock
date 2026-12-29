@@ -5151,7 +5151,6 @@ dependencies = [
  "serde_ipld_dagcbor",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
@@ -5173,8 +5172,10 @@ dependencies = [
  "p256",
  "security-framework",
  "system-configuration 0.7.0",
+ "tempfile",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

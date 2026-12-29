@@ -54,7 +54,6 @@ uuid = { workspace = true, features = ["js"] }
 
 [dev-dependencies]
 httpmock = { workspace = true }
-tempfile = { workspace = true }
 # Tests build repo CARs by hand; the validator itself reads CIDs through `cid`.
 multihash = { workspace = true }
 

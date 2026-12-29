@@ -37,7 +37,7 @@ The core reaches the platform only through six traits:
 | `KeyStore` | Keychain-class storage, including the synchronizable share-1 slot, which is **optional** | Keychain + iCloud Keychain | Keystore-backed storage; no cloud slot |
 | `Signer` | Device-key P-256 signing; reports whether the key is hardware-bound | Secure Enclave | Android Keystore / StrongBox |
 | `EventSink` | Events from core to UI | Tauri `emit` | the shell's own observer |
-| `BackupStore` | Where the user-held media and repo mirrors live, and downloading a file the cloud evicted | iCloud Drive container; no location with it off | app-specific storage or a user-chosen folder |
+| `BackupStore` | The folder the user-held media and repo mirrors live in: atomic byte reads and writes by name, and downloading a file the cloud evicted | iCloud Drive container; no location with it off | app-specific storage or a user-chosen folder |
 | `Scheduler` | "Run this background job"; the core never knows how | `BGTaskScheduler` | WorkManager |
 | `Clock` | Wall time, so ceremonies and the PLC window are testable | system clock | system clock |
 
@@ -56,8 +56,8 @@ carries over from ADR-0013 unchanged.
   and keeps it proved, and the same build can back the browser harness in place
   of its hand-written fake. `just wasm-check` has done the first half since
   2026-11-08: `cargo build` for `wasm32-unknown-unknown` in the Linux gate, which
-  also forced the workspace's `tokio` default down to the portable feature set and
-  the core's mirror file I/O into one `fs` module. It checks that the core compiles
+  also forced the workspace's `tokio` default down to the portable feature set. It
+  checks that the core compiles
   there, not that it runs; the harness build is still open.
 - Background work moves onto `Scheduler`. `plc_monitor`'s foreground loop can run
   on the `BGTaskScheduler` bridge `bg_backup.rs` already drives from Rust,
@@ -66,7 +66,9 @@ carries over from ADR-0013 unchanged.
   second permitted task identifier and changes what the app does while closed.
 - `BackupStore` was added during the extraction (2026-10-21). The mirrors are
   files, not secrets, so they fit neither `KeyStore` nor `Scheduler`, and the
-  iCloud container is platform code like the rest.
+  iCloud container is platform code like the rest. It first handed the core a
+  directory path. Since 2026-12-29 it opens a `BackupFolder` that carries bytes,
+  because a folder an Android user picks has no path and file I/O panics on wasm.
 - `Clock` was declared before it was wired. Every wall-clock read in the
   ceremonies and the PLC window now goes through the `Core`'s clock (2026-11-07).
   The diagnostics log's breadcrumb timestamps still read `chrono::Utc::now`
