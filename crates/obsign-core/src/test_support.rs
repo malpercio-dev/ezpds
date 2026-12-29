@@ -7,11 +7,10 @@
 //! in-memory key store in a release build would lose every key on exit.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use crate::backup_store::{BackupLocation, BackupStore, Materialize};
+use crate::backup_store::{BackupFolder, BackupIo, BackupLocation, BackupStore, Materialize};
 use crate::events::EventSink;
 use crate::keystore::{Accessibility, KeyStore, KeyStoreError};
 use crate::oauth::Core;
@@ -122,57 +121,93 @@ impl EventSink for RecordingEvents {
 
 // ── BackupStore ─────────────────────────────────────────────────────────────
 
-/// A [`BackupStore`] whose root and evicted placeholders a test sets.
-///
-/// No root by default, which every backup surface reads as "unavailable". A placeholder is
-/// keyed by file name: `Ok(bytes)` downloads (writes `bytes` at the path and reports
-/// `Ok(true)`), `Err(reason)` is a failed download, and an unknown name has no placeholder
-/// (`Ok(false)`).
+/// A [`BackupStore`] over the [`MemBackupFolder`] a test sets; none by default, which every
+/// backup surface reads as "unavailable".
 #[derive(Default)]
 pub struct FakeBackupStore {
-    root: Mutex<Option<(PathBuf, BackupLocation)>>,
-    placeholders: Mutex<HashMap<String, Result<Vec<u8>, String>>>,
+    folder: Mutex<Option<Arc<MemBackupFolder>>>,
 }
 
 impl FakeBackupStore {
-    pub fn set_root(&self, root: Option<(PathBuf, BackupLocation)>) {
-        *lock(&self.root) = root;
+    pub fn set_folder(&self, folder: Option<Arc<MemBackupFolder>>) {
+        *lock(&self.folder) = folder;
+    }
+}
+
+impl BackupStore for FakeBackupStore {
+    fn open(&self) -> Option<Arc<dyn BackupFolder>> {
+        let folder = lock(&self.folder).clone()?;
+        Some(folder)
+    }
+}
+
+/// An in-memory [`BackupFolder`], reported as [`BackupLocation::Local`].
+///
+/// A test plays the Files app with `put`/`get`/`remove`, and iCloud with the evicted
+/// placeholders: a file with a placeholder is missing until it is materialized.
+#[derive(Default)]
+pub struct MemBackupFolder {
+    files: Mutex<HashMap<String, Vec<u8>>>,
+    writes: Mutex<Vec<String>>,
+    placeholders: Mutex<HashMap<String, Result<Vec<u8>, String>>>,
+}
+
+impl MemBackupFolder {
+    pub fn get(&self, name: &str) -> Option<Vec<u8>> {
+        lock(&self.files).get(name).cloned()
     }
 
-    /// An evicted file named `name` whose download yields `bytes`.
+    pub fn put(&self, name: &str, bytes: &[u8]) {
+        lock(&self.files).insert(name.to_string(), bytes.to_vec());
+    }
+
+    pub fn remove(&self, name: &str) {
+        lock(&self.files).remove(name);
+    }
+
+    /// How many times the code under test wrote `name`.
+    pub fn writes(&self, name: &str) -> usize {
+        lock(&self.writes).iter().filter(|n| *n == name).count()
+    }
+
+    /// An evicted file whose download yields `bytes`.
     pub fn evicted(&self, name: &str, bytes: &[u8]) {
         lock(&self.placeholders).insert(name.to_string(), Ok(bytes.to_vec()));
     }
 
-    /// An evicted file named `name` whose download fails with `reason`.
+    /// An evicted file whose download fails with `reason`.
     pub fn evicted_failing(&self, name: &str, reason: &str) {
         lock(&self.placeholders).insert(name.to_string(), Err(reason.to_string()));
     }
 }
 
-impl BackupStore for FakeBackupStore {
-    fn root(&self) -> Option<(PathBuf, BackupLocation)> {
-        lock(&self.root).clone()
+impl BackupFolder for MemBackupFolder {
+    fn location(&self) -> BackupLocation {
+        BackupLocation::Local
     }
 
-    fn materialize<'a>(&'a self, path: &'a Path) -> Materialize<'a> {
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_string();
-        let outcome = lock(&self.placeholders).get(&name).cloned();
+    fn read<'a>(&'a self, name: &'a str) -> BackupIo<'a, Vec<u8>> {
+        Box::pin(async move { self.get(name).ok_or(std::io::ErrorKind::NotFound.into()) })
+    }
+
+    fn write<'a>(&'a self, name: &'a str, bytes: &'a [u8]) -> BackupIo<'a, ()> {
         Box::pin(async move {
-            match outcome {
+            lock(&self.writes).push(name.to_string());
+            self.put(name, bytes);
+            Ok(())
+        })
+    }
+
+    fn exists<'a>(&'a self, name: &'a str) -> BackupIo<'a, bool> {
+        Box::pin(async move { Ok(self.get(name).is_some()) })
+    }
+
+    fn materialize<'a>(&'a self, name: &'a str) -> Materialize<'a> {
+        Box::pin(async move {
+            let placeholder = lock(&self.placeholders).remove(name);
+            match placeholder {
                 Some(Ok(bytes)) => {
-                    if let Some(parent) = path.parent() {
-                        crate::fs::create_dir_all(parent)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                    }
-                    crate::fs::write(path, bytes)
-                        .await
-                        .map_err(|e| e.to_string())?;
+                    self.put(name, &bytes);
                     Ok(true)
                 }
                 Some(Err(reason)) => Err(reason),

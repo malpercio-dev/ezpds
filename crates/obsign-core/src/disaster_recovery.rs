@@ -749,13 +749,13 @@ pub async fn recovery_transfer_repo(
         });
     };
 
-    let Some((root, _location)) = crate::blob_backup::resolve_backup_root(state) else {
+    let Some(mirror) = state.backup_store().open() else {
         return Err(MigrationError::BackupUnavailable {
             message: "no backup location is available on this device (is iCloud Drive enabled?)"
                 .into(),
         });
     };
-    let Some(car) = crate::repo_backup::mirror_repo_car(&root, &did).await else {
+    let Some(car) = crate::repo_backup::mirror_repo_car(mirror.as_ref(), &did).await else {
         return Err(MigrationError::BackupUnavailable {
             message: "no valid repo snapshot in the backup — the account cannot be rebuilt \
                       without one"

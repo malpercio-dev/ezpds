@@ -12,7 +12,7 @@ The iOS implementations of `obsign-core`'s platform traits ([ADR-0039](../../doc
 |---|---|
 | `src/keychain.rs` | `AppleKeychain`, the `KeyStore`: generic-password items under the app's service name, the `kSecAttrSynchronizable` store as the cloud slot, delete-then-add for `AfterFirstUnlock` |
 | `src/enclave_signer.rs` | `EnclaveSigner`, the Secure Enclave `Signer` (real device only) for every `KeyId`, the global key included; `classify_se_fast_path` and `resolve_se_fast_path`, the host-tested decision behind its restore-safe fast path and the per-key metadata reads that feed it |
-| `src/icloud.rs` | `ICloudBackupStore`, the `BackupStore`: the iCloud Drive ubiquity container, no location on a device with iCloud Drive off, the shell's local folder off-device; and the evicted-placeholder download |
+| `src/icloud.rs` | `ICloudBackupStore`, the `BackupStore`: the iCloud Drive ubiquity container, no location on a device with iCloud Drive off, the shell's local folder off-device, `EZPDS_BLOB_BACKUP_DIR` over all of them for a dev build; the open folder's file I/O (temp file and rename) and evicted-placeholder download |
 | `src/scheduler.rs` | `IosScheduler`, the `Scheduler` (iOS only): each job a `BGProcessingTask` or a `BGAppRefreshTask` (`TaskKind`, chosen by the app) under an app-supplied identifier, re-armed as it fires, "unmetered only" checked at fire time, completed exactly once |
 
 ## Contracts

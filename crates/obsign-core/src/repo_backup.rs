@@ -13,7 +13,7 @@
 //! - `set_repo_backup_enabled(did, bool)` — the explicit opt-in toggle (per-DID Keychain flag
 //!   `{did}:repo-backup-enabled`, named by `backup_enabled_account`)
 //! - `run_repo_backup(did)` — discover PDS → public `getRepo` (`auth: none`, no session) →
-//!   validate → atomic temp-file+rename write of `repo/{sanitized-did}.car` + its manifest
+//!   validate → atomic write of `repo/{sanitized-did}.car` + its manifest
 //!   `repo/{sanitized-did}.json` (`rootCid, rev, sizeBytes, lastBackupAt`). Idempotent: an
 //!   unchanged `rev` short-circuits the CAR rewrite and only advances the timestamp
 //! - `mirror_repo_car` — fail-closed re-validating mirror read, the repo twin of
@@ -31,8 +31,7 @@
 //! `CAR_INVALID`, leaving the prior good snapshot untouched. No encryption: the repo is
 //! public data on an `auth: none` endpoint.
 //!
-//! The mirror root, `BackupLocation`, `sanitize_did`, and the `EZPDS_BLOB_BACKUP_DIR`
-//! override are reused from `blob_backup` — same container, no new entitlement, and the
+//! The mirror is the same `BackupStore` folder `blob_backup` uses — no new entitlement, and the
 //! "iCloud off on a real device = `BACKUP_UNAVAILABLE`, never a silent local fallback"
 //! contract holds identically. Nothing here needs a session, so `RepoBackupError` has no
 //! `SESSION_LOCKED`; serialized types mirror `$lib/ipc` exactly (SCREAMING_SNAKE_CASE codes,
@@ -40,7 +39,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cid::{Cid, Version};
@@ -48,7 +46,8 @@ use ipld_core::ipld::Ipld;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::blob_backup::{resolve_backup_root, sanitize_did, BackupLocation};
+use crate::backup_store::{BackupFolder, BackupLocation};
+use crate::blob_backup::sanitize_did;
 use crate::failure::SharedFailure;
 use crate::pds_client::PdsClient;
 
@@ -405,23 +404,21 @@ fn decode_varint(input: &[u8]) -> Option<(u64, &[u8])> {
 
 // ── Mirror layout + manifest I/O ─────────────────────────────────────────────
 
-fn repo_dir(root: &Path) -> PathBuf {
-    root.join("repo")
+fn car_name(did: &str) -> String {
+    format!("repo/{}.car", sanitize_did(did))
 }
 
-fn car_path(root: &Path, did: &str) -> PathBuf {
-    repo_dir(root).join(format!("{}.car", sanitize_did(did)))
-}
-
-fn manifest_path(root: &Path, did: &str) -> PathBuf {
-    repo_dir(root).join(format!("{}.json", sanitize_did(did)))
+fn manifest_name(did: &str) -> String {
+    format!("repo/{}.json", sanitize_did(did))
 }
 
 /// Load the DID's manifest. An absent file is `None` (never backed up); a present-but-unreadable
 /// one is `ManifestCorrupt` and the file is preserved (fail-closed, never rebuilt over blindly).
-async fn load_manifest(root: &Path, did: &str) -> Result<Option<RepoManifest>, RepoBackupError> {
-    let path = manifest_path(root, did);
-    let raw = match crate::fs::read(&path).await {
+async fn load_manifest(
+    mirror: &dyn BackupFolder,
+    did: &str,
+) -> Result<Option<RepoManifest>, RepoBackupError> {
+    let raw = match mirror.read(&manifest_name(did)).await {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(storage_error("failed to read repo backup manifest", e)),
@@ -433,42 +430,31 @@ async fn load_manifest(root: &Path, did: &str) -> Result<Option<RepoManifest>, R
         })
 }
 
-/// Persist the manifest atomically (temp file + rename in the same directory).
 async fn save_manifest(
-    root: &Path,
+    mirror: &dyn BackupFolder,
     did: &str,
     manifest: &RepoManifest,
 ) -> Result<(), RepoBackupError> {
-    let dir = repo_dir(root);
-    crate::fs::create_dir_all(&dir)
-        .await
-        .map_err(|e| storage_error("failed to create repo backup directory", e))?;
     let json = serde_json::to_vec_pretty(manifest).map_err(|e| RepoBackupError::StorageError {
         message: format!("failed to encode repo backup manifest: {e}"),
     })?;
-    let tmp = dir.join(format!(".tmp-manifest-{}", uuid::Uuid::new_v4()));
-    crate::fs::write(&tmp, &json)
+    mirror
+        .write(&manifest_name(did), &json)
         .await
-        .map_err(|e| storage_error("failed to write repo backup manifest", e))?;
-    crate::fs::rename(&tmp, manifest_path(root, did))
-        .await
-        .map_err(|e| storage_error("failed to finalize repo backup manifest", e))
+        .map_err(|e| storage_error("failed to write repo backup manifest", e))
 }
 
-/// Write the validated CAR atomically (temp file + rename), so a crash never leaves a truncated
-/// snapshot at the canonical path — the prior good snapshot survives an interrupted write.
-async fn write_car(root: &Path, did: &str, bytes: &[u8]) -> Result<(), RepoBackupError> {
-    let dir = repo_dir(root);
-    crate::fs::create_dir_all(&dir)
+/// Write the validated CAR. The folder's atomic write is what keeps the prior good snapshot
+/// readable through an interrupted one.
+async fn write_car(
+    mirror: &dyn BackupFolder,
+    did: &str,
+    bytes: &[u8],
+) -> Result<(), RepoBackupError> {
+    mirror
+        .write(&car_name(did), bytes)
         .await
-        .map_err(|e| storage_error("failed to create repo backup directory", e))?;
-    let tmp = dir.join(format!(".tmp-{}", uuid::Uuid::new_v4()));
-    crate::fs::write(&tmp, bytes)
-        .await
-        .map_err(|e| storage_error("failed to write repo snapshot", e))?;
-    crate::fs::rename(&tmp, car_path(root, did))
-        .await
-        .map_err(|e| storage_error("failed to finalize repo snapshot", e))
+        .map_err(|e| storage_error("failed to write repo snapshot", e))
 }
 
 // ── Opt-in flag ──────────────────────────────────────────────────────────────
@@ -528,12 +514,11 @@ fn repo_lock(did: &str) -> Arc<tokio::sync::Mutex<()>> {
 /// Build the status readout from the manifest on disk.
 async fn status_core(
     core: &crate::oauth::Core,
-    root: Option<&Path>,
-    location: Option<BackupLocation>,
+    mirror: Option<&dyn BackupFolder>,
     did: &str,
 ) -> Result<RepoBackupStatus, RepoBackupError> {
-    let manifest = match root {
-        Some(root) => load_manifest(root, did).await?,
+    let manifest = match mirror {
+        Some(mirror) => load_manifest(mirror, did).await?,
         None => None,
     };
     let (root_cid, rev, size_bytes, last_backup_at) = match manifest {
@@ -547,7 +532,7 @@ async fn status_core(
     };
     Ok(RepoBackupStatus {
         enabled: load_enabled(core, did),
-        location,
+        location: mirror.map(|m| m.location()),
         root_cid,
         rev,
         size_bytes,
@@ -562,17 +547,15 @@ async fn status_core(
 /// write, leaving the prior good snapshot intact.
 pub async fn run_backup_core(
     core: &crate::oauth::Core,
-    root: &Path,
+    mirror: &dyn BackupFolder,
     did: &str,
     pds_url: &str,
 ) -> Result<RepoBackupRunReport, RepoBackupError> {
     let lock = repo_lock(did);
     let _guard = lock.lock().await;
 
-    let existing = load_manifest(root, did).await?;
-    let car_present = crate::fs::try_exists(car_path(root, did))
-        .await
-        .unwrap_or(false);
+    let existing = load_manifest(mirror, did).await?;
+    let car_present = mirror.exists(&car_name(did)).await.unwrap_or(false);
 
     // Ask for the current rev before pulling a multi-MB CAR: an unchanged repo costs one tiny
     // request, and a PDS that cools down repeat full exports of one rev never sees a repeat.
@@ -582,7 +565,7 @@ pub async fn run_backup_core(
             Ok(latest) if latest.rev == manifest.rev => {
                 let now = core.utc_now().to_rfc3339();
                 manifest.last_backup_at = Some(now.clone());
-                save_manifest(root, did, &manifest).await?;
+                save_manifest(mirror, did, &manifest).await?;
                 return Ok(RepoBackupRunReport {
                     root_cid: manifest.root_cid,
                     rev: manifest.rev,
@@ -611,7 +594,7 @@ pub async fn run_backup_core(
     let now = core.utc_now().to_rfc3339();
 
     if !unchanged {
-        write_car(root, did, &car).await?;
+        write_car(mirror, did, &car).await?;
     }
     let manifest = RepoManifest {
         version: MANIFEST_VERSION,
@@ -621,7 +604,7 @@ pub async fn run_backup_core(
         size_bytes,
         last_backup_at: Some(now.clone()),
     };
-    save_manifest(root, did, &manifest).await?;
+    save_manifest(mirror, did, &manifest).await?;
 
     Ok(RepoBackupRunReport {
         root_cid: validated.root_cid,
@@ -645,11 +628,11 @@ pub async fn run_backup_core(
 /// migration's source PDS can't serve `getRepo`; and the sovereign disaster-recovery flow
 /// (`disaster_recovery::recovery_transfer_repo`), where the source PDS is presumed gone and the
 /// mirror is the only source.
-pub async fn mirror_repo_car(root: &Path, did: &str) -> Option<Vec<u8>> {
+pub async fn mirror_repo_car(mirror: &dyn BackupFolder, did: &str) -> Option<Vec<u8>> {
     let lock = repo_lock(did);
     let _guard = lock.lock().await;
 
-    let bytes = match crate::fs::read(car_path(root, did)).await {
+    let bytes = match mirror.read(&car_name(did)).await {
         Ok(bytes) => bytes,
         Err(e) => {
             tracing::info!(did = %did, error = %e, "repo transfer: local mirror has no usable snapshot");
@@ -673,9 +656,9 @@ pub async fn mirror_repo_car(root: &Path, did: &str) -> Option<Vec<u8>> {
 /// migration-orchestrator tests (a different module) can stand up a mirror to exercise the
 /// `transfer_repo` iCloud fallback. Twin of `blob_backup::seed_mirror_blob_for_test`.
 #[cfg(test)]
-pub async fn seed_mirror_repo_for_test(root: &Path, did: &str) -> Vec<u8> {
+pub async fn seed_mirror_repo_for_test(mirror: &dyn BackupFolder, did: &str) -> Vec<u8> {
     let (car, _root_cid, _rev) = tests::valid_empty_repo(did, "3lqqqqqqq2az");
-    write_car(root, did, &car).await.unwrap();
+    write_car(mirror, did, &car).await.unwrap();
     car
 }
 
@@ -690,18 +673,21 @@ async fn hosting_pds_url(pds_client: &PdsClient, did: &str) -> Result<String, Re
     Ok(pds_url)
 }
 
-/// One backup pass for `did`, resolving the mirror root, hosting PDS, and shared `PdsClient` from
+/// One backup pass for `did`, opening the mirror and resolving the hosting PDS, and shared `PdsClient` from
 /// the app's `Core`. Shared body of the `run_repo_backup` command and the `backup_policy` background
-/// sweep: resolve root → discover PDS → fetch + validate + write. Reads only the public
+/// sweep: open mirror → discover PDS → fetch + validate + write. Reads only the public
 /// `getRepo`, so it needs no session.
 pub async fn run_backup_for_did(
     state: &crate::oauth::Core,
     did: &str,
 ) -> Result<RepoBackupRunReport, RepoBackupError> {
-    let (root, _location) = resolve_backup_root(state).ok_or(RepoBackupError::BackupUnavailable)?;
+    let mirror = state
+        .backup_store()
+        .open()
+        .ok_or(RepoBackupError::BackupUnavailable)?;
     let pds_client = state.pds_client();
     let pds_url = hosting_pds_url(pds_client, did).await?;
-    run_backup_core(state, &root, did, &pds_url).await
+    run_backup_core(state, mirror.as_ref(), did, &pds_url).await
 }
 
 /// Tauri command: the backup surface's status readout — mirror location (or its absence), the
@@ -710,10 +696,7 @@ pub async fn get_repo_backup_status(
     core: &crate::oauth::Core,
     did: String,
 ) -> Result<RepoBackupStatus, RepoBackupError> {
-    match resolve_backup_root(core) {
-        Some((root, location)) => status_core(core, Some(&root), Some(location), &did).await,
-        None => status_core(core, None, None, &did).await,
-    }
+    status_core(core, core.backup_store().open().as_deref(), &did).await
 }
 
 /// Tauri command: flip the explicit opt-in flag. Returns the refreshed status.
@@ -741,6 +724,7 @@ pub async fn run_repo_backup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::MemBackupFolder;
     use std::collections::BTreeMap;
 
     use httpmock::prelude::*;
@@ -1016,10 +1000,10 @@ mod tests {
         let server = MockServer::start_async().await;
         mock_get_repo(&server, &car);
 
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let client = PdsClient::new();
         let core = &crate::test_support::core().with_pds_client(client);
-        let report = run_backup_core(core, dir.path(), did, &server.base_url())
+        let report = run_backup_core(core, mirror, did, &server.base_url())
             .await
             .unwrap();
 
@@ -1029,20 +1013,15 @@ mod tests {
         assert_eq!(report.size_bytes, car.len() as u64);
 
         // The snapshot landed at its path, byte-for-byte.
-        assert_eq!(
-            crate::fs::read(car_path(dir.path(), did)).await.unwrap(),
-            car
-        );
+        assert_eq!(mirror.get(&car_name(did)).unwrap(), car);
         // The manifest records the identity of the snapshot.
-        let manifest = load_manifest(dir.path(), did).await.unwrap().unwrap();
+        let manifest = load_manifest(mirror, did).await.unwrap().unwrap();
         assert_eq!(manifest.root_cid, root);
         assert_eq!(manifest.rev, rev);
         assert!(manifest.last_backup_at.is_some());
 
         // Status surfaces it.
-        let status = status_core(core, Some(dir.path()), Some(BackupLocation::Local), did)
-            .await
-            .unwrap();
+        let status = status_core(core, Some(mirror), did).await.unwrap();
         assert_eq!(status.root_cid.as_deref(), Some(root.as_str()));
         assert_eq!(status.size_bytes, car.len() as u64);
     }
@@ -1054,32 +1033,26 @@ mod tests {
         let server = MockServer::start_async().await;
         mock_get_repo(&server, &car);
 
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let client = PdsClient::new();
         let core = &crate::test_support::core().with_pds_client(client);
-        let first = run_backup_core(core, dir.path(), did, &server.base_url())
+        let first = run_backup_core(core, mirror, did, &server.base_url())
             .await
             .unwrap();
         assert!(first.updated);
 
-        // The CAR on disk is unchanged; a second pass with the same rev must not rewrite it, but
+        // The mirrored CAR is unchanged; a second pass with the same rev must not rewrite it, but
         // must still succeed and advance the manifest timestamp.
-        let before = crate::fs::metadata(car_path(dir.path(), did))
-            .await
-            .unwrap()
-            .modified()
-            .unwrap();
-        let second = run_backup_core(core, dir.path(), did, &server.base_url())
+        let second = run_backup_core(core, mirror, did, &server.base_url())
             .await
             .unwrap();
         assert!(!second.updated, "unchanged rev should short-circuit");
         assert_eq!(second.rev, first.rev);
-        let after = crate::fs::metadata(car_path(dir.path(), did))
-            .await
-            .unwrap()
-            .modified()
-            .unwrap();
-        assert_eq!(before, after, "the CAR file must not be rewritten");
+        assert_eq!(
+            mirror.writes(&car_name(did)),
+            1,
+            "the CAR file must not be rewritten"
+        );
     }
 
     #[tokio::test]
@@ -1099,22 +1072,22 @@ mod tests {
                 .json_body(serde_json::json!({ "cid": root, "rev": rev }));
         });
 
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let (core, fakes) = crate::test_support::core_with_fakes();
         let core = &core.with_pds_client(PdsClient::new());
         // First pass: nothing on disk yet, so no pre-check — straight to the full fetch.
-        run_backup_core(core, dir.path(), did, &server.base_url())
+        run_backup_core(core, mirror, did, &server.base_url())
             .await
             .unwrap();
         assert_eq!(latest.calls(), 0);
-        let first_stamp = load_manifest(dir.path(), did)
+        let first_stamp = load_manifest(mirror, did)
             .await
             .unwrap()
             .unwrap()
             .last_backup_at;
 
         fakes.clock.advance(std::time::Duration::from_secs(5));
-        let second = run_backup_core(core, dir.path(), did, &server.base_url())
+        let second = run_backup_core(core, mirror, did, &server.base_url())
             .await
             .unwrap();
         assert!(!second.updated);
@@ -1126,7 +1099,7 @@ mod tests {
             1,
             "an unchanged rev must not re-download the CAR"
         );
-        let manifest = load_manifest(dir.path(), did).await.unwrap().unwrap();
+        let manifest = load_manifest(mirror, did).await.unwrap().unwrap();
         assert_ne!(manifest.last_backup_at, first_stamp, "timestamp advances");
     }
 
@@ -1138,27 +1111,24 @@ mod tests {
         // First, a good backup.
         let good_server = MockServer::start_async().await;
         mock_get_repo(&good_server, &good_car);
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let client = PdsClient::new();
         let core = &crate::test_support::core().with_pds_client(client);
-        run_backup_core(core, dir.path(), did, &good_server.base_url())
+        run_backup_core(core, mirror, did, &good_server.base_url())
             .await
             .unwrap();
 
         // Now the PDS serves garbage. The pass must reject it as CAR_INVALID.
         let bad_server = MockServer::start_async().await;
         mock_get_repo(&bad_server, b"corrupt not-a-car bytes");
-        let err = run_backup_core(core, dir.path(), did, &bad_server.base_url())
+        let err = run_backup_core(core, mirror, did, &bad_server.base_url())
             .await
             .unwrap_err();
         assert!(matches!(err, RepoBackupError::CarInvalid { .. }));
 
         // The prior good snapshot survives untouched.
-        assert_eq!(
-            crate::fs::read(car_path(dir.path(), did)).await.unwrap(),
-            good_car
-        );
-        let manifest = load_manifest(dir.path(), did).await.unwrap().unwrap();
+        assert_eq!(mirror.get(&car_name(did)).unwrap(), good_car);
+        let manifest = load_manifest(mirror, did).await.unwrap().unwrap();
         assert_eq!(manifest.root_cid, good_root);
     }
 
@@ -1170,40 +1140,34 @@ mod tests {
         let (car, _, _) = valid_empty_repo(did, "3lmmmmmmm2az");
         let server = MockServer::start_async().await;
         mock_get_repo(&server, &car);
-        let dir = tempfile::tempdir().unwrap();
+        let mirror = &MemBackupFolder::default();
         let client = PdsClient::new();
         let core = &crate::test_support::core().with_pds_client(client);
 
         // No snapshot yet → None (fail-closed, so the migration surfaces its own source failure).
-        assert!(mirror_repo_car(dir.path(), did).await.is_none());
+        assert!(mirror_repo_car(mirror, did).await.is_none());
 
-        run_backup_core(core, dir.path(), did, &server.base_url())
+        run_backup_core(core, mirror, did, &server.base_url())
             .await
             .unwrap();
-        assert_eq!(mirror_repo_car(dir.path(), did).await, Some(car));
+        assert_eq!(mirror_repo_car(mirror, did).await, Some(car));
 
         // A different DID must not be served this snapshot (the stored commit's did wouldn't match).
-        assert!(mirror_repo_car(dir.path(), "did:plc:other").await.is_none());
+        assert!(mirror_repo_car(mirror, "did:plc:other").await.is_none());
     }
 
     #[tokio::test]
     async fn corrupt_manifest_fails_closed() {
         let core = &crate::test_support::core();
         let did = "did:plc:manifest";
-        let dir = tempfile::tempdir().unwrap();
-        crate::fs::create_dir_all(repo_dir(dir.path()))
-            .await
-            .unwrap();
-        crate::fs::write(manifest_path(dir.path(), did), b"{ not valid json")
-            .await
-            .unwrap();
-        let err = status_core(core, Some(dir.path()), Some(BackupLocation::Local), did)
-            .await
-            .unwrap_err();
+        let mirror = &MemBackupFolder::default();
+        mirror.put(&manifest_name(did), b"{ not valid json");
+        let err = status_core(core, Some(mirror), did).await.unwrap_err();
         assert!(matches!(err, RepoBackupError::ManifestCorrupt { .. }));
         // The corrupt file is preserved, not rebuilt over.
-        assert!(crate::fs::try_exists(manifest_path(dir.path(), did))
-            .await
-            .unwrap());
+        assert_eq!(
+            mirror.get(&manifest_name(did)).unwrap(),
+            b"{ not valid json"
+        );
     }
 }
