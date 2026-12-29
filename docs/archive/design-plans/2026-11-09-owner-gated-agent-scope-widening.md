@@ -1,7 +1,7 @@
 # Owner-gated agent scope widening
 
-**Date:** 2026-11-09 · **Status:** Ready for implementation · **Linear:** MM-550 (Wave 8: auth.md)
-**Decision record:** [ADR-0041](../architecture/decisions/0041-owner-gated-agent-scope-widening.md)
+**Date:** 2026-11-09 · **Status:** Shipped 2026-12-22 (server PR #758, wallet PR #761, MCP message PR #864) · **Linear:** MM-550 (Wave 8: auth.md)
+**Decision record:** [ADR-0041](../../architecture/decisions/0041-owner-gated-agent-scope-widening.md)
 **Sources:**
 - Wayfinder map MM-642 ("Owner-gated agent scope widening") and the resolution comments on MM-643, MM-644, MM-645 and MM-646
 - Research note [2026-11-08-atproto-oauth-scope-widening](https://github.com/malpercio-dev/ezpds/blob/research/atproto-oauth-scope-widening/docs/research/2026-11-08-atproto-oauth-scope-widening.md) (branch `research/atproto-oauth-scope-widening`)
