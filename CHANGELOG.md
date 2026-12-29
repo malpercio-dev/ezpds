@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Changes are collected in `changelog.d/` during development and inserted here when
 `just set-version` prepares a release. There is intentionally no `Unreleased` section.
 
+## [0.22.0] - 2026-12-29
+
+### Added
+
+- `describeServer` now reports `blobUploadLimit`, the configured `blobs.max_blob_size`, so clients can check a blob against the server's upload limit before sending it.
+
+- The Custos MCP server is packaged for npm as `@ezpds/custos-mcp`, so an MCP client can run it with `npx -y @ezpds/custos-mcp` instead of from a clone of the repository.
+
+- The Custos MCP server can now read notifications, post threads, profiles, and author feeds, and can reply to, like, repost, and follow by post URI or handle without building record references by hand.
+
+- Both iOS apps now ship a privacy manifest, and the privacy page explains what the apps send and where.
+
+- Custos now reports free and total space on its data volume and the size of the SQLite write-ahead log, on `/metrics` and in `GET /v1/admin/health`, and logs a warning when the volume runs low.
+
+
+### Changed
+
+- The OAuth consent screen now shows a short list of plain-language capability cards (a permission set under its own title, Bluesky, chat, one app's data, uploads) with the exact permissions one tap away, and asks you to acknowledge grants that could take over your account. When the app names your account, the page offers only the way that account signs in (Obsign, or a password with Obsign as a fallback), and otherwise asks how you sign in.
+
+- Internal: the did:web migration test serves its DID document in-process instead of fetching the real domain, so the suite passes without that domain being reachable; no user-visible change.
+
+- The server's landing page now calls Custos an account host and explains it in plain words.
+
+- Obsign now says "account host" instead of "server" or "PDS", and drops protocol jargon from onboarding and everyday screens.
+
+- Admin Companion now calls the Custos server it pairs with a "server" rather than a "relay"; the marketing site introduces Custos as an account host.
+
+- The first screen now leads with bringing an account you already have; creating a new identity is marked invite only, and an identity's "Sign in to an app" and "My agents" rows appear only when its host supports them.
+
+- Obsign's sign-in approval screen shows the same permission cards as the sign-in page, with a checkbox per card and the same confirmation for risky permissions.
+
+- The PDS Docker image now sets glibc allocator options that make the server return memory after a burst of requests instead of holding on to it. To change them, override `MALLOC_ARENA_MAX`, `MALLOC_TRIM_THRESHOLD_`, or `MALLOC_MMAP_THRESHOLD_` on the container.
+
+- Internal: the wallet's media and posts backups reach their files through the platform layer instead of a path in the wallet core; existing backups keep their location and layout.
+
+- Internal: the wallet's diagnostics log takes its timestamps from the same clock as the rest of the wallet core; no user-visible change.
+
+- Internal: two shipped design plans moved to the docs archive, and the consent-summary module docs point at the new path; no user-visible change.
+
+- When an agent using the Custos MCP server lacks a permission, the error now says the account owner can approve more from the agent's page in Obsign, once the operator allows it, instead of telling them to claim the agent again.
+
+- Obsign's sign-in approval screen now warns you when an app connects through an MCP connector: its access isn't tied to your device, and it can't change your handle, keys or account settings.
+
+- Custos now refuses blob uploads with `507 InsufficientStorage` when its data volume is nearly full, so logins and posts keep working instead of failing with it.
+
+- Custos now caps the SQLite write-ahead log sooner during bulk writes when Litestream backups are on, so an import needs less spare room on the data volume. A new operations runbook covers recovering from a full volume.
+
+
+### Fixed
+
+- The OAuth consent screen now groups multi-collection grants under their resource type instead of "Other", and shows a long app name clamped to two lines beside the host it came from.
+
+- Custos now re-fetches a client app's OAuth metadata once its cached copy is more than ten minutes old, so an app that switches to confidential-client sign-in or rotates its keys keeps working instead of having every token refresh refused.
+
+- OAuth sign-in now accepts any port on the redirect of an atproto localhost client (`http://localhost?redirect_uri=…`), as the atproto OAuth spec requires. A command-line app that listens on a random local port is no longer refused with `redirect_uri does not match registered URIs`.
+
+- The Railway project file now declares the production `pg-dumps` job and its bucket, so applying it no longer deletes them, and sets the production data volume to 2 GB.
+
+
+### Security
+
+- - The server now ships patched releases of its email library (`lettre` 0.11.26) and JSON parser (`serde_json` 1.0.157). They fix SMTP command and header injection, a line-ending denial of service, and a stack overflow when parsing deeply nested untrusted JSON. The patched P-521 and ECDSA signing crates are also in; the server and apps do not sign with P-521, so the key-disclosure bug they fix was not reachable.
+
+
 ## [0.21.1] - 2026-12-05
 
 ### Changed
