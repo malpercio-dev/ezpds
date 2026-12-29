@@ -258,7 +258,7 @@ Mode off.
 ## CI / TestFlight
 
 The iOS app builds in GitHub Actions (`.github/workflows/ios-testflight.yml`, free
-`macos-26` runner) on every push to `main`: regenerate the Xcode project, build a signed
+`xcode-27` runner) on every push to `main`: regenerate the Xcode project, build a signed
 App Store IPA, upload to TestFlight. Signing is **explicit** (Tauri's automatic signing
 emits a placeholder App Store rejects — tauri#11092): `IOS_CERTIFICATE` /
 `IOS_CERTIFICATE_PASSWORD` / `IOS_MOBILE_PROVISION`, with the App Store Connect API key

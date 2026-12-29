@@ -101,9 +101,9 @@ jobs:
 
   ios-compile:
     name: iOS compile (${{ matrix.app }})
-    # Same runner as the TestFlight lanes (Xcode 26 / iOS 26 SDK), so a runner-image or
+    # Same runner as the TestFlight lanes (Xcode 27 / iOS 27 SDK), so a runner-image or
     # SDK problem surfaces here on a PR instead of post-merge in the release lane.
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     strategy:
       fail-fast: false

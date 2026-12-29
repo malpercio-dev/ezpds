@@ -67,9 +67,10 @@ permissions:
 jobs:
   testflight:
     name: Build & upload to TestFlight
-    # macos-26 ships Xcode 26 / iOS 26 SDK — Apple rejects uploads built with older SDKs,
-    # and it matches the local macOS 26 / Xcode 26 dev environment. Apple Silicon native.
-    runs-on: macos-26
+    # xcode-27 is GitHub's label for its macOS 27 / Xcode 27 / iOS 27 SDK image (there is no
+    # macos-27 label). App Store Connect refuses uploads built with an older SDK from April
+    # 2027. Keep in step with ios-pr-check.yml's `ios-compile` job. Apple Silicon native.
+    runs-on: xcode-27
     timeout-minutes: 60
     # Signing/API secrets are scoped to the individual steps that use them (Decode, Build,
     # Upload) instead of declared job-wide, so they are absent from the environment of the

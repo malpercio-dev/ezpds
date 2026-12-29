@@ -38,7 +38,7 @@ sign → package → ship).
   commands CI runs; usable locally as an escape hatch).
 - **PR gate:** [`.github/workflows/ios-pr-check.yml`](../.github/workflows/ios-pr-check.yml)
   runs on `pull_request` with **no secrets**: frontend type-check + unit tests (ubuntu) and,
-  on the same `macos-26` runner image, `cargo tauri ios init` (renders the committed
+  on the same `xcode-27` runner image, `cargo tauri ios init` (renders the committed
   `scripts/ios/project.yml` template) → `just ios-postinit` / `admin-postinit` (the
   template-seam gate) → `just ios-pr-check` / `admin-pr-check`
   (frontend build + staticlib cross-compile for `aarch64-apple-ios`, plus — on the wallet lane
@@ -121,7 +121,7 @@ the public repo only ever holds source.
 
 ## How the Pipeline Works
 
-Each run on `macos-26`:
+Each run on `xcode-27`:
 
 1. Checkout, install `just`, pnpm, Node 22, and the Rust iOS target (driven by
    `rust-toolchain.toml`), then `cargo binstall tauri-cli`.
@@ -237,10 +237,14 @@ for the first time inside a CI log.
   the app's encryption is non-exempt.
 - **CocoaPods** is pre-installed on GitHub macOS runners; `cargo tauri ios init`
   invokes it. A transient pod failure usually clears on re-run.
-- **Runner Xcode / iOS SDK.** `macos-26` ships Xcode 26 / the iOS 26 SDK, which Apple
-  *requires* for uploads (older SDKs are rejected at the altool validation step) and which
-  matches the local macOS 26 / Xcode 26 dev environment. If Apple raises the minimum SDK
-  again, bump `runs-on` to the next `macos-NN` image.
+- **Runner Xcode / iOS SDK.** `xcode-27` ships Xcode 27 / the iOS 27 SDK on macOS 27, which
+  Apple requires for uploads from April 2027. Local builds use whichever Xcode the
+  workstation has, so they can differ from CI. If Apple raises the minimum SDK again, bump
+  `runs-on` in both `ios-testflight-reusable.yml` and `ios-pr-check.yml`; image labels are
+  listed in [`actions/runner-images`](https://github.com/actions/runner-images).
+- **iOS 27 SDK needs the UIScene lifecycle.** An app linked against that SDK aborts at
+  launch unless it declares `UIApplicationSceneManifest`. The PR gate never launches the app,
+  so it cannot catch this.
 - **Hardening follow-up.** Actions are pinned to tags (`@v4`, `@v2`). For a public repo,
   pinning to commit SHAs is the stricter supply-chain posture; consider it once the
   pipeline is stable.
