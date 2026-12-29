@@ -8,22 +8,26 @@ Companion to: Provisioning API Spec, Mobile Architecture Spec
 
 ---
 
-> **Status (verified 2026-08-13): superseded pre-build planning draft — read §§5–5.1 as trued-up, treat the crate-integration plan as the road not taken.**
+> **Status (verified 2026-12-07): superseded pre-build planning draft — read §§5–5.1 as trued-up, treat the crate-integration plan as the road not taken.**
 >
 > This document was written before the OAuth server was built, and its central
 > thesis — that the PDS would *integrate an existing Rust OAuth crate rather than
 > build OAuth from scratch* (§1.1, §2, §3.1, §8, §10) — describes a path that was
 > **not** taken. The shipped PDS implements the ATProto OAuth authorization server
 > **entirely by hand** in `crates/custos-oauth/src/routes/oauth_*` (authorize/PAR/token/
-> revoke/jwks/metadata/client-metadata) and `crates/pds/src/auth/` (DPoP, client
-> resolution, scopes, JWT). `atproto-oauth-axum`, `atproto-oauth-aip`, and
+> revoke/jwks/metadata/client-metadata), with the verification seam — DPoP, client
+> resolution, scopes, JWT — in `crates/custos-core/src/auth/` (`dpop.rs`,
+> `oauth_client_resolution.rs`, `oauth_scopes.rs`, `jwt.rs`), shared with the rest
+> of the server. `atproto-oauth-axum`, `atproto-oauth-aip`, and
 > graze-social/aip are **not** dependencies (check `Cargo.toml`); §§2–3, 8, and 10
 > are retained only as provenance for that early evaluation.
 >
 > The living, endpoint-by-endpoint source of truth is the `routes/` table in
-> [`crates/pds/AGENTS.md`](../crates/pds/AGENTS.md) (the `oauth_*` rows) and the
-> code itself. §5 (endpoints) and §5.1 (server metadata) below have been trued-up
-> to the shipped server; the rest of this doc is un-updated planning-era text.
+> [`crates/custos-oauth/AGENTS.md`](../crates/custos-oauth/AGENTS.md) (the OAuth
+> `oauth_*` endpoints; the `agent_auth` discovery surface is served by the agent
+> routes in [`crates/custos-agents/AGENTS.md`](../crates/custos-agents/AGENTS.md))
+> and the code itself. §5 (endpoints) and §5.1 (server metadata) below have been
+> trued-up to the shipped server; the rest of this doc is un-updated planning-era text.
 
 ## 1. Overview
 
@@ -171,7 +175,8 @@ Third-party apps see a PDS that accepts reads but rejects writes. This is a know
 
 The PDS serves these endpoints at its base URL (the DID document's service
 endpoint). Every one is a hand-written handler (see the source column, all under
-`crates/pds/src/routes/`), registered in `crates/pds/src/app.rs`:
+`crates/custos-oauth/src/routes/`), registered in that crate's `router.rs` and
+merged into `crates/pds/src/app.rs`'s public group (`custos_oauth::router()`):
 
 | Endpoint | Handler | Purpose |
 |----------|---------|---------|
@@ -284,12 +289,13 @@ into the endpoint/`agent_auth` URLs. Notes on the fields the March draft omitted
   when absent): the authorize endpoint really answers redirects in both modes —
   `query` by default, `fragment` for a browser client that asks (the
   `@atproto/oauth-client-browser` default), parsed and carried through PAR/
-  authorize/consent by `auth/oauth_response_mode.rs`. A browser client that never
-  reads the query string silently failed login before the mode was honored.
+  authorize/consent by `custos-oauth`'s `auth/oauth_response_mode.rs`. A browser
+  client that never reads the query string silently failed login before the mode
+  was honored.
 - The two extra `grant_types_supported` entries are the auth.md agent grants
   (`jwt-bearer` service-assertion exchange and the machine-pollable `claim`
   grant); see the `oauth_token/` and `agent_*` route docs.
-- `scopes_supported` is `auth/oauth_scopes::supported_scopes()`: the four
+- `scopes_supported` is `custos_core::auth::oauth_scopes::supported_scopes()`: the four
   fixed/transition scopes **plus** a seven-entry resource-prefix *summary*
   (`repo:*`, `rpc:*`, `blob:*/*`, `account:*`, `identity:*`, `space:*`,
   `include:*`).
@@ -298,7 +304,7 @@ into the endpoint/`agent_auth` URLs. Notes on the fields the March draft omitted
   summarizes it by prefix rather than enumerating every concrete value.
 - `agent_auth` is an ATProto/auth.md discovery extension (not RFC 8414); its
   endpoints back the agent-registration flow documented in the `agent_identity.rs`
-  / `agent_claim.rs` / `agent_event.rs` route entries in `crates/pds/AGENTS.md`.
+  / `agent_claim.rs` / `agent_event.rs` route entries in `crates/custos-agents/AGENTS.md`.
   `events_supported` names the SET event types the `events_endpoint` accepts
   (provider-driven revocation), and `child_provisioning: true` advertises that a
   claim ceremony can mint the agent its own account rather than binding it to the
