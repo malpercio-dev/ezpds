@@ -1,6 +1,6 @@
 # Atproto Spaces (proposal 0016, née Permissioned Data) — Custos Gap Analysis
 
-**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27, 2026-12-04 (weekly watch) · 2026-12-04 (pin moved to `@atproto/pds@0.6.0`)
+**Date:** 2026-07-17 · **Revised:** 2026-08-20 (official alpha release) · 2026-09-04, 2026-09-11, 2026-10-16, 2026-11-06, 2026-11-13, 2026-11-27, 2026-12-04, 2026-12-11, 2026-12-18, 2026-12-25 (weekly watch) · 2026-12-04 (pin moved to `@atproto/pds@0.6.0`)
 **Status:** Research / gap analysis — updated for the alpha; implementation green-lit for Phase 0
 **Sources:**
 - [0016 proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) (canonical; kept in sync with the reference implementation as of the alpha; last diffed against commit `9624615`, the beta text)
@@ -773,6 +773,148 @@ them changes nothing. The reference ran with `PDS_SPACES_MIGRATION`
 at its default, `enabled`, so the `complete` branch of difference 2 was not
 exercised.
 
+### 2026-12-11 weekly watch (proposals repo still at `9624615`; atproto `@atproto/pds@0.6.4`…`0.6.6`, `@atproto/space@0.1.1`) — past the pin
+
+The proposal did not change: `0016-permissioned-data/` is still at
+`9624615`. Upstream released `@atproto/pds@0.6.4` (`7d01142`), `0.6.5`
+(`2232b34`), and `0.6.6` (`9d6a808`), and `@atproto/space@0.1.1`
+(`2232b34`). Everything below lands past the pin `fd0f815` and is for the
+maintainer to triage, not adopted here.
+
+Checked at `@atproto/pds@0.6.6` against the pin: the space lexicons
+(`lexicons/com/atproto/{space,memberspace,managedspace,personalspace}/`)
+are unchanged; `packages/space/src` is byte-identical, so no golden vector
+moved (`@atproto/space@0.1.1` only bumps dependencies and the test
+runner config); the KEM-key paths under
+`packages/pds/src/api/com/atproto/{identity,server}/` are unchanged. The
+only change to the Spaces handlers is item 1.
+
+1. **Strict input limits on record writes (atproto pull request 4856,
+   `f1a620d`, in `0.6.5`).** `com.atproto.space.createRecord`, `putRecord`,
+   and `applyWrites` (and their `com.atproto.repo` twins) now parse the
+   request body in strict mode, through `recordWriteInputOptions` in
+   `packages/pds/src/api/record-input.ts`. The limits come from
+   `@atproto/lex-data`: a record may nest at most 256 levels
+   (`MAX_CBOR_NESTED_LEVELS`; the body limit is offset by the record's
+   depth in the body, 1 for `record`, 3 for `writes[i].value`); an array or
+   map holds at most 131,072 entries; a map key is at most 8,192 UTF-8
+   bytes; an integer outside the JavaScript safe range (±2^53−1) is
+   refused; malformed UTF-8 and a leading byte order mark are refused.
+   At the pin none of these limits existed beyond the 1 MB body cap.
+   Custos parses bodies with `serde_json`, whose default recursion limit
+   is 128 levels for the whole body, so it already refuses a record the
+   reference still accepts (nesting between roughly 127 and 256 levels).
+   Custos does not cap container length or key length beyond the body
+   cap, and accepts integers up to the full `i64`/`u64` range
+   (`repo_engine::data_model`), which the reference now refuses. The
+   error code a refused body gets is not yet compared. Tracked in MM-813.
+2. **Consent screen redesign for space scopes (atproto pull request 6101,
+   `08fef4a`, in the OAuth provider's consent UI, released with `0.6.6`).**
+   Each permission row carries one sensitivity level (default, caution,
+   danger). Access to every space (`space:*?authority=*`) is danger, and
+   any danger row requires a single "I trust this app with sensitive
+   access to my account" checkbox before Authorize is enabled. Access to
+   the user's own spaces is caution and needs no acknowledgment. Space
+   access badges are neutral. This is non-normative UI with no wire
+   effect. Custos's `/oauth/authorize` page flags the same grant as broad
+   (`scope_display`, the `warn-banner`) but asks for no acknowledgment.
+   Tracked in MM-814.
+3. **No Spaces effect.** The rest of `0.6.4`…`0.6.6` is AppView, Ozone,
+   OAuth provider (Terms of Service hook), mailer, DNS resolution, and
+   test-runner changes.
+
+### 2026-12-18 weekly watch (proposals repo unchanged at `9624615`; atproto releases `@atproto/pds@0.6.4`…`0.7.2`)
+
+The proposal has not changed since `9624615`. Upstream released
+`@atproto/pds@0.6.4` to `0.7.2` (2026-12-04 to 2026-12-17; `0.7.2` is
+`4290171`) and `@atproto/space@0.1.1` and `0.1.2`. None is the target, and the
+pin stays at `fd0f815`.
+
+Checked from the pin to `@atproto/pds@0.7.2`: the space lexicon set and the
+lexicon files under `lexicons/com/atproto/` are unchanged, and
+`packages/space/src` and `packages/star/src` are byte-identical, so no golden
+vector or archive format moved. `@atproto/space@0.1.1` and `0.1.2` only take
+new versions of the `lex-*` and `star` dependencies. The differences are in the
+reference PDS. Each is for the maintainer to triage, not adopted here:
+
+1. **Space write routes bound their JSON input (atproto pull request 4856).**
+   `createRecord`, `putRecord` and `applyWrites` under `com.atproto.space.*`
+   now parse their body in strict mode. Strict mode limits nesting to 256
+   levels below the record (`MAX_CBOR_NESTED_LEVELS` plus the record's depth in
+   the body), containers to 131,072 entries and object keys to 8,192 UTF-8
+   bytes. It also refuses integers outside the safe range, `__proto__` keys,
+   malformed UTF-8 and a leading byte order mark. The public `com.atproto.repo`
+   write routes got the same change. Custos parses every lexicon input with
+   `serde_json::from_slice` (`custos_core::lexicon::extractor`), whose
+   recursion limit is 128 levels for the whole body. So Custos already refuses
+   deep input, and it refuses some records nested 128 to 256 levels deep that
+   the reference accepts. Custos has no container-length or key-length bound
+   other than the body size. This is not a wire-format change, and no space
+   lexicon states these limits. Tracked in MM-813.
+2. **Self-service deletion of a taken-down account is refused (atproto pull
+   request 6136), and deletion runs in two phases (atproto pull request
+   6173).** `com.atproto.server.deleteAccount` now answers `AccountTakedown`
+   for a taken-down account. Deletion hides the actor store (space repos
+   included), sequences the tombstone, then removes the account rows. A sweep
+   removes the hidden store later, and `createAccount` refuses a DID whose
+   store is still hidden. Custos deletes an account's space rows in the
+   deletion transaction (`custos_spaces::purge_account_rows`), so it has no
+   hidden-store window to match. Whether Custos refuses self-service deletion
+   after a takedown belongs to the open taken-down-account exit-lane question,
+   not to Spaces.
+3. **Entryway migration creates a KEM key (atproto pull request 5831).** A PDS
+   behind an entryway now accepts `createAccount` for an existing `did:plc` or
+   `did:web` without a PLC operation, under the entryway's service auth. It
+   creates the account deactivated, with a new signing key and a new KEM key,
+   and leaves the KEM key unpublished for the entryway to publish.
+   `getRecommendedDidCredentials` now returns `rotationKeys` only for a
+   `did:plc` account. Custos has no entryway mode, so the first part has no
+   Custos counterpart. The second is a small difference: Custos's
+   `getRecommendedDidCredentials` returns its rotation key for every account,
+   `did:web` ones included (Custos hosts `did:web` accounts, see
+   `routes/kem_key.rs`). A `did:web` document has no rotation keys, so a
+   client that copies the field into the document gets a key that means
+   nothing (tracked in MM-815). `verificationMethods.atproto_kem` is unchanged
+   on both.
+4. **No wire effect.** `getRepo` and `listRepoOps` emit a sync metric
+   (`spaceRepoSynced`: the record or op count, and whether the page was the
+   last). Tests moved from jest to vitest, and the existing-account migration
+   (`spaces-migration/`) gained tests only.
+
+### 2026-12-25 weekly watch (proposals repo unchanged at `9624615`; atproto release `@atproto/pds@0.7.3`)
+
+The proposal has not changed since `9624615`. Upstream released
+`@atproto/pds@0.7.3` and `@atproto/space@0.1.3` on 2026-12-22 (`348394a`).
+Neither is the target, and the pin stays at `fd0f815`. This entry covers
+`@atproto/pds@0.7.2` to `0.7.3`, plus `main` at `6470e09`. The releases from
+the pin to `0.7.2` are covered by the two entries above.
+
+`lexicons/com/atproto/`, `packages/space/src` and `packages/star/src` are
+byte-identical from the pin to `0.7.3`, so the lexicon file set, the endpoint
+surface and the golden vectors have not moved. `@atproto/space@0.1.3` only
+takes a new `lex-schema`. Nothing under `packages/pds/src/api` changed after
+`0.7.2`.
+
+1. **Past the pin: client attestation documents must be `application/json`
+   (atproto pull request 6213).** The reference's `ClientAttestationVerifier`
+   now refuses a client metadata document or a `jwks_uri` document whose
+   `Content-Type` is missing or is not `application/json` (parameters such as
+   `charset` are allowed). Before, it parsed any successful response as JSON.
+   So an app that serves either document as, say, `text/plain` can no longer
+   get a credential for a space that needs its attestation. The proposal does
+   not state the rule; the reference's comment cites the OAuth client ID
+   metadata document draft, section 4.1. Custos is more lenient: neither
+   `oauth_client_resolution::resolve_client_metadata` nor
+   `jwks::HttpJwksFetcher` looks at the `Content-Type`. The token endpoint uses
+   the same two helpers. The reference's OAuth provider already required
+   `application/json` for client metadata at the pin, and refused a JWKS with
+   another type but accepted one with no type. Tracked in MM-816.
+2. **No wire effect.** The reference passes separate `fetch` and `safeFetch`
+   functions to its identity and lexicon resolvers (same pull request).
+   `@atproto/lex-space@0.2.0`, the client SDK, now needs an explicit
+   `safeFetch` outside browsers and React Native, and adds a `Spaces` class
+   that shares options between the spaces it opens. Custos uses neither.
+
 ## 1. What the proposal specifies
 
 A second data protocol beside public broadcast, for data with an access
@@ -847,7 +989,9 @@ format, sync mechanism, addressing, and resolution path.
   (`memberspace.allowedApps`). JWT
   `typ: atproto-client-attestation+jwt`, `iss`=`sub`=`client_id`, verified by
   resolving the client metadata JWKS. Structurally a `private_key_jwt`
-  assertion aimed at the space host.
+  assertion aimed at the space host. Since `@atproto/pds@0.7.3` the reference
+  accepts the metadata and `jwks_uri` documents only as `application/json`
+  (past the pin; Custos does not check, see §0, 2026-12-25).
 - **Space credential** — minted by the space authority
   (`com.atproto.space.authorizeSpaceSync`, née `getSpaceCredential`; no
   transport auth) from a JSON body
