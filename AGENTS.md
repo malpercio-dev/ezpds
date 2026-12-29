@@ -42,6 +42,7 @@ Each `just` gate's script carries its rationale in its header; read it before ch
 - `just bundle-identity-check` - An iOS bundle-id rename can't ship without its Keychain/iCloud migration ([ADR-0030](docs/architecture/decisions/0030-stable-keychain-group-and-frozen-icloud-container.md))
 - `just ios-paths-check` / `just ios-template-check` / `just swift-rs-check` - The iOS lanes' `paths:` filters, XcodeGen template, and swift-rs fork stay in sync with the apps (Linux-runnable)
 - `just wasm-check` - `obsign-core` builds for `wasm32-unknown-unknown`, proving it platform-free (ADR-0039)
+- `just core-platform-check` - `obsign-core` names no Apple crate, `tauri`, or `cfg(target_os)`, including iOS-gated code `wasm-check` compiles out (ADR-0039)
 - `just deny` / `just audit` - License + supply-chain policy (`deny.toml`) and RustSec advisories (`.cargo/audit.toml`)
 
 **Node suites and tools** (need node/pnpm; each has a `*-setup` recipe and a README)

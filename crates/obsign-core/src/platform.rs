@@ -3,7 +3,7 @@
 //! `events`, `backup_store`, `scheduler`).
 //!
 //! `Core` owns the adapters, so a test builds a `Core` over fakes
-//! ([`crate::test_support`]) instead of installing anything process-wide.
+//! ([`crate::test_support`]) instead of installing them process-wide.
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,8 +14,8 @@ use crate::keystore::KeyStore;
 use crate::scheduler::Scheduler;
 use crate::signer::Signer;
 
-/// Wall time, injected so ceremonies and the 72-hour PLC window are testable. Every ceremony and
-/// PLC-window read goes through this; the diagnostics log still stamps its own breadcrumbs.
+/// Wall time, injected so ceremonies and the 72-hour PLC window are testable. Every
+/// wall-clock read in the core goes through this, the diagnostics log's timestamps included.
 pub trait Clock: Send + Sync {
     fn now(&self) -> SystemTime;
 

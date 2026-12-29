@@ -58,7 +58,9 @@ carries over from ADR-0013 unchanged.
   2026-11-08: `cargo build` for `wasm32-unknown-unknown` in the Linux gate, which
   also forced the workspace's `tokio` default down to the portable feature set and
   the core's mirror file I/O into one `fs` module. It checks that the core compiles
-  there, not that it runs; the harness build is still open.
+  there, not that it runs; the harness build is still open. A wasm build also compiles
+  out anything gated to iOS, so since 2026-12-23 `just core-platform-check` reads the
+  core's manifest and source for the Apple crates and `cfg(target_os)` the rule names.
 - Background work moves onto `Scheduler`. `plc_monitor`'s foreground loop can run
   on the `BGTaskScheduler` bridge `bg_backup.rs` already drives from Rust,
   without leaving Tauri. The extraction moved the backup sweep onto `Scheduler`;
@@ -69,9 +71,9 @@ carries over from ADR-0013 unchanged.
   iCloud container is platform code like the rest.
 - `Clock` was declared before it was wired. Every wall-clock read in the
   ceremonies and the PLC window now goes through the `Core`'s clock (2026-11-07).
-  The diagnostics log's breadcrumb timestamps still read `chrono::Utc::now`
-  directly; that read must move behind `Clock` before the wasm build, where
-  `SystemTime::now` panics.
+  The diagnostics log's timestamps followed (2026-12-23). That log is
+  process-global, so `Core::new` hands it the clock instead of each recording
+  site passing one.
 - `Core` owns every adapter (2026-11-07). The extraction first installed each one
   process-wide; owning them lets a test build a `Core` over fakes instead.
 - The optional cloud slot is the one real design change Android forces. The

@@ -5,8 +5,9 @@
 //!
 //! **Adapters.** `Core` owns the [`Platform`] the shell hands [`Core::new`]: the key store
 //! ([`Core::keys`]), the signer, the event sink ([`Core::emit`]), the backup store, the
-//! scheduler, and the clock. Nothing is installed process-wide, so a test builds its own
-//! `Core` over fakes (`crate::test_support::core`).
+//! scheduler, and the clock. A test builds its own `Core` over fakes
+//! (`crate::test_support::core`). The one adapter also shared process-wide is the clock, which
+//! [`Core::new`] hands to the diagnostics log because that log is itself process-global.
 //!
 //! **`Core` slots.** `custos_client` (`OnceLock`, set once from the Keychain URL or
 //! first-launch config, compile-time default otherwise); `pds_client` (eager — cheap and
@@ -91,6 +92,7 @@ pub struct Core {
 
 impl Core {
     pub fn new(platform: Platform) -> Self {
+        crate::diagnostics::set_clock(platform.clock.clone());
         Self {
             platform,
             custos_client: OnceLock::new(),
