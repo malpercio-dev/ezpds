@@ -37,7 +37,7 @@ src/
   lib.rs            — the exports above; `custos_core` modules are imported by full path, no root aliases
   router.rs         — the route table (`scripts/bruno-parity.sh` and `scripts/generate-docs-reference.mjs` read its `.route(` literals)
   capability.rs     — `CAPABILITY`, the `walletConsent` entry of the `describeServer` table
-  oauth_templates.rs, oauth_errors.rs, oauth_dpop.rs, oauth_client.rs — handler-free support shared by the routes (table below)
+  oauth_templates.rs, oauth_errors.rs, oauth_body.rs, oauth_dpop.rs, oauth_client.rs — handler-free support shared by the routes (table below)
   auth/             — `oauth_response_mode.rs`: `ResponseMode` (`query` | `fragment`), validated at PAR, threaded through both consent paths, read back off the pending row; the verification core is named at `custos_core::auth::…`
   db/               — `pending_oauth_authorizations.rs`: the wallet-confirmed consent primitive (V056 + V060) and the append-only consent audit trail; the shared tables are named at `custos_db::…`
   routes/           — one file per endpoint (table below); private, only handler functions leave it

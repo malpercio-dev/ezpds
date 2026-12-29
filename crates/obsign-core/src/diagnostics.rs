@@ -20,7 +20,9 @@
 //! the PLC monitor's transport case.
 
 use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use crate::platform::Clock;
 
 /// Most breadcrumbs retained; the oldest are dropped FIFO once the buffer is full. Bounded
 /// so a long session or a failing-server loop can never grow memory without limit.
@@ -49,7 +51,7 @@ impl Origin {
 /// pass structured, non-sensitive values, so there is no free-form field to leak through.
 #[derive(Clone, Debug)]
 struct NetworkEvent {
-    /// RFC 3339 UTC, seconds precision.
+    /// RFC 3339 UTC, seconds precision; [`NO_TIME`] when recorded before a clock was set.
     at: String,
     /// Call-site / operation name, e.g. `"createSession"`.
     op: String,
@@ -63,54 +65,73 @@ struct NetworkEvent {
     detail: Option<String>,
 }
 
-/// Process-global breadcrumb sink. A unit-of-global like `IdentityStore`: no state threads
-/// through the deep network seams (`pds_client`, `plc_monitor`), which record via free
-/// functions here without carrying a Tauri `State` handle.
-fn sink() -> &'static Mutex<VecDeque<NetworkEvent>> {
-    static SINK: OnceLock<Mutex<VecDeque<NetworkEvent>>> = OnceLock::new();
-    SINK.get_or_init(|| Mutex::new(VecDeque::with_capacity(CAPACITY)))
+/// Stands in for a timestamp while no [`Core`](crate::oauth::Core) has set a clock.
+const NO_TIME: &str = "(no clock)";
+
+/// The breadcrumbs and the clock that stamps them.
+struct Log {
+    clock: Option<Arc<dyn Clock>>,
+    events: VecDeque<NetworkEvent>,
 }
 
-fn push(event: NetworkEvent) {
-    // A poisoned lock must never crash a diagnostics write — recover the guard and continue.
-    let mut buf = match sink().lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    if buf.len() == CAPACITY {
-        buf.pop_front();
+impl Log {
+    fn now_rfc3339(&self) -> String {
+        self.clock.as_ref().map_or_else(
+            || NO_TIME.to_string(),
+            |clock| {
+                clock
+                    .utc_now()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            },
+        )
     }
-    buf.push_back(event);
 }
 
-fn now_rfc3339() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+/// Process-global breadcrumb sink: no state threads through the deep network seams
+/// (`pds_client`, `plc_monitor`), which record via free functions here without a `Core`.
+static LOG: Mutex<Log> = Mutex::new(Log {
+    clock: None,
+    events: VecDeque::new(),
+});
+
+/// A poisoned lock must never crash a diagnostics write, so recover the guard and continue.
+fn log() -> MutexGuard<'static, Log> {
+    LOG.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Stamp breadcrumbs and reports with `clock` from here on. [`Core::new`](crate::oauth::Core::new)
+/// calls this; the newest `Core` wins, so a test's clock replaces an earlier test's.
+pub(crate) fn set_clock(clock: Arc<dyn Clock>) {
+    log().clock = Some(clock);
+}
+
+/// Append a breadcrumb, stamped now.
+fn push(op: &str, host: Option<&str>, origin: Origin, status: Option<u16>, detail: Option<&str>) {
+    let mut log = log();
+    let event = NetworkEvent {
+        at: log.now_rfc3339(),
+        op: op.to_string(),
+        host: host.map(str::to_string),
+        origin,
+        status,
+        detail: detail.map(str::to_string),
+    };
+    if log.events.len() == CAPACITY {
+        log.events.pop_front();
+    }
+    log.events.push_back(event);
 }
 
 /// Record a server-verdict network error (the server answered with a non-2xx status).
 /// `code` is the atproto error envelope's short `error` code, when present.
 pub fn record_server(op: &str, host: Option<&str>, status: u16, code: Option<&str>) {
-    push(NetworkEvent {
-        at: now_rfc3339(),
-        op: op.to_string(),
-        host: host.map(str::to_string),
-        origin: Origin::Server,
-        status: Some(status),
-        detail: code.map(str::to_string),
-    });
+    push(op, host, Origin::Server, Some(status), code);
 }
 
 /// Record a transport failure (no usable server answer). `category` is a fixed, non-sensitive
 /// label — use [`transport_category`] to derive one from a `reqwest::Error`.
 pub fn record_transport(op: &str, host: Option<&str>, category: &str) {
-    push(NetworkEvent {
-        at: now_rfc3339(),
-        op: op.to_string(),
-        host: host.map(str::to_string),
-        origin: Origin::Transport,
-        status: None,
-        detail: Some(category.to_string()),
-    });
+    push(op, host, Origin::Transport, None, Some(category));
 }
 
 /// Record a reqwest transport failure while preserving the redaction boundary in one place.
@@ -127,17 +148,14 @@ use custos_client::error::transport_category;
 
 /// Render the recorded breadcrumbs into a shareable plain-text report.
 pub fn export() -> String {
-    let events: Vec<NetworkEvent> = {
-        let buf = match sink().lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        buf.iter().cloned().collect()
+    let (generated, events) = {
+        let log = log();
+        (log.now_rfc3339(), log.events.clone())
     };
 
     let mut out = String::new();
     out.push_str("Obsign diagnostics — network events\n");
-    out.push_str(&format!("Generated: {}\n", now_rfc3339()));
+    out.push_str(&format!("Generated: {generated}\n"));
     out.push_str(
         "Contains operation names, server hostnames, HTTP statuses, and short error codes\n\
          only — no tokens, request/response bodies, handles, emails, or DIDs.\n\n",
@@ -212,6 +230,20 @@ mod tests {
     }
 
     #[test]
+    fn timestamps_come_from_the_core_clock() {
+        let _core = crate::test_support::core_at(1_000_000_000);
+        record_transport("diag_test_clock", None, "timeout");
+
+        let report = export();
+        assert!(report.contains("Generated: 2001-09-09T01:46:40Z"));
+        let line = report.lines().find(|l| l.contains("diag_test_clock"));
+        assert!(
+            line.is_some_and(|l| l.starts_with("2001-09-09T01:46:40Z  ")),
+            "{line:?}"
+        );
+    }
+
+    #[test]
     fn report_header_promises_and_keeps_redaction() {
         // Even if a caller passed something token-ish as a detail, the report must not carry
         // obvious credential markers — the recorded vocabulary is codes and categories only.
@@ -226,13 +258,7 @@ mod tests {
         for _ in 0..(CAPACITY + 50) {
             record_transport("diag_test_spam", None, "connect");
         }
-        let len = {
-            let buf = match sink().lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            buf.len()
-        };
+        let len = log().events.len();
         assert!(len <= CAPACITY, "buffer grew past CAPACITY: {len}");
     }
 
