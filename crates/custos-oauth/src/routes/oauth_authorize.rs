@@ -385,7 +385,7 @@ async fn resolve_plain_connector_request(
         tracing::error!(client_id = %raw.client_id, error = %e, "failed to parse OAuth client metadata");
         ResolveError::Server(SERVER_ERROR_PAGE_MSG)
     })?;
-    if !redirect_uri_registered(&metadata.redirect_uris, &redirect_uri, true)
+    if !redirect_uri_registered(&metadata.redirect_uris, &raw.client_id, &redirect_uri, true)
         || validate_private_use_redirect(&raw.client_id, &redirect_uri).is_err()
     {
         return Err(reject("redirect_uri is not registered for the client"));
@@ -514,6 +514,7 @@ async fn lookup_and_validate_client(
 
     if !custos_core::auth::oauth_client_resolution::redirect_uri_registered(
         &metadata.redirect_uris,
+        client_id,
         redirect_uri,
         connector,
     ) {

@@ -263,18 +263,25 @@ pub(crate) fn is_loopback_client_id(client_id: &str) -> bool {
     !rest.contains('#') && matches!(rest.chars().next(), None | Some('/') | Some('?'))
 }
 
-/// Whether `redirect_uri` is one of the client's `registered` redirect URIs.
+/// Whether `redirect_uri` is one of `client_id`'s `registered` redirect URIs.
 ///
-/// Exact string match, as the atproto profile requires. A connector request (ADR-0042) also
-/// matches a plain-http loopback redirect on any port, as RFC 8252 §7.3 has a native app's
-/// authorization server do: such a client listens on an ephemeral port it cannot register ahead
-/// of time. `localhost` counts here, unlike in [`is_loopback_redirect_uri`], because the client
-/// registered that name itself and only the port is being waived.
-pub fn redirect_uri_registered(registered: &[String], redirect_uri: &str, connector: bool) -> bool {
+/// Exact string match, as the atproto profile requires, with two exceptions: an atproto
+/// localhost client ([`is_loopback_client_id`]), whose redirect ports the profile says are not
+/// compared, and a connector request (ADR-0042). Both also match a plain-http loopback redirect
+/// on any port, as RFC 8252 §7.3 has a native app's authorization server do: such a client
+/// listens on an ephemeral port it cannot register ahead of time. `localhost` counts here, unlike
+/// in [`is_loopback_redirect_uri`], because the client registered that name itself and only the
+/// port is being waived.
+pub fn redirect_uri_registered(
+    registered: &[String],
+    client_id: &str,
+    redirect_uri: &str,
+    connector: bool,
+) -> bool {
     if registered.iter().any(|r| r == redirect_uri) {
         return true;
     }
-    if !connector {
+    if !connector && !is_loopback_client_id(client_id) {
         return false;
     }
     let portless_loopback = |uri: &str| {
@@ -716,13 +723,15 @@ mod tests {
     }
 
     #[test]
-    fn redirect_matching_waives_only_a_loopback_port_and_only_for_connectors() {
+    fn redirect_matching_waives_only_a_loopback_port_for_connectors_and_localhost_clients() {
         let registered = vec![
             "http://localhost/callback".to_string(),
             "http://127.0.0.1:7000/cb".to_string(),
             "https://app.example.com/callback".to_string(),
         ];
-        let matches = |uri, connector| redirect_uri_registered(&registered, uri, connector);
+        let client_id = "https://app.example.com/client.json";
+        let matches =
+            |uri, connector| redirect_uri_registered(&registered, client_id, uri, connector);
 
         assert!(matches("https://app.example.com/callback", false));
         assert!(matches("http://localhost:49152/callback", true));
@@ -732,5 +741,10 @@ mod tests {
         assert!(!matches("http://localhost:49152/other", true));
         assert!(!matches("https://app.example.com:8443/callback", true));
         assert!(!matches("http://evil.example.com:49152/callback", true));
+
+        let localhost = |uri| redirect_uri_registered(&registered, "http://localhost", uri, false);
+        assert!(localhost("http://127.0.0.1:49152/cb"));
+        assert!(!localhost("http://127.0.0.1:49152/other"));
+        assert!(!localhost("https://app.example.com:8443/callback"));
     }
 }

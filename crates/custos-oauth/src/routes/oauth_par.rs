@@ -255,6 +255,7 @@ pub async fn post_par(
 
     if !custos_core::auth::oauth_client_resolution::redirect_uri_registered(
         &metadata.redirect_uris,
+        &client_id,
         &redirect_uri,
         connector,
     ) {
@@ -1019,6 +1020,37 @@ mod tests {
             StatusCode::CREATED,
             "a loopback-http fetched client is exempt from the reverse-FQDN rule (local-dev exception)"
         );
+    }
+
+    /// The atproto OAuth profile's localhost client: the redirect's path must match the one
+    /// in the client_id, but its port is not compared, since a CLI listens on an ephemeral port.
+    #[tokio::test]
+    async fn post_par_ignores_the_redirect_port_of_a_localhost_client_but_not_its_path() {
+        let client_id =
+            "http://localhost?redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback&scope=atproto";
+        for (redirect_uri, status) in [
+            ("http://127.0.0.1:49152/callback", StatusCode::CREATED),
+            ("http://127.0.0.1:49152/other", StatusCode::BAD_REQUEST),
+        ] {
+            let response = test_app(test_state().await)
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/oauth/par")
+                        .header("content-type", "application/x-www-form-urlencoded")
+                        .body(Body::from(par_body(&[
+                            ("client_id", &urlencoding::encode(client_id)),
+                            ("redirect_uri", redirect_uri),
+                            ("scope", "atproto"),
+                        ])))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let got = response.status();
+            let body = error_json(response).await;
+            assert_eq!(got, status, "{redirect_uri}: {body}");
+        }
     }
 
     #[tokio::test]
