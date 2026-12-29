@@ -510,10 +510,7 @@ fn card_icon(icon: CardIcon) -> &'static str {
 /// so it is not held to one device, and it is capped below identity and account changes. Carried
 /// by words and an icon like the broad-space warning, and shown before either approval path.
 fn render_connector_notice(connector: &str) -> String {
-    let host = url::Url::parse(connector)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
-        .unwrap_or_else(|| connector.to_string());
+    let host = custos_core::auth::oauth_resource::connector_host(connector);
     format!(
         "    <div class=\"warn-banner\"><span class=\"warn-icon\" aria-hidden=\"true\">{ICON_ALERT}</span>\
 <span><strong>This app connects through {host}.</strong> Its access isn't tied to your device, \

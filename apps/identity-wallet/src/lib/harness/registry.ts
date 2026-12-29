@@ -281,7 +281,10 @@ export type Registry = Record<CommandName, Handler>;
 /** The fake's consent preview for a typed code (or, on the scan path, a request id alone). */
 function harnessConsentPreview(requestId: string, userCode: string): ConsentPreview {
   const pick = (prefix: string) => userCode.startsWith(prefix) || requestId.includes(prefix);
-  const request = pick('SPACE') ? SPACE_CONSENT : pick('HEAVY') ? HEAVY_CONSENT : GENERIC_CONSENT;
+  const connector = pick('CONNECTOR');
+  // A connector reuses the space request: the others carry scopes a connector grant never may.
+  const request =
+    connector || pick('SPACE') ? SPACE_CONSENT : pick('HEAVY') ? HEAVY_CONSENT : GENERIC_CONSENT;
   return {
     requestId,
     clientId: 'https://app.example.com/client-metadata.json',
@@ -293,6 +296,7 @@ function harnessConsentPreview(requestId: string, userCode: string): ConsentPrev
     loginHint: null,
     matchRequired: pick('PUSH') || requestId.includes('push'),
     cards: pick('LEGACY') ? [] : structuredClone(request.cards),
+    connectorHost: connector ? 'mcp.example.com' : null,
   };
 }
 
@@ -1540,7 +1544,8 @@ export function buildRegistry(state: WalletState): Registry {
     // A user code starting with "PUSH" fakes a push-delivered prompt (matchRequired), so the
     // number-match UI is reachable in a browser; the matching number is always "42".
     // "SPACE" previews a granular request carrying an Atproto Spaces grant, "HEAVY" a request
-    // with many capabilities, and "LEGACY" a server that predates the cards (per-token list).
+    // with many capabilities, "LEGACY" a server that predates the cards (per-token list), and
+    // "CONNECTOR" an MCP connector request (the unbound-access notice).
     preview_oauth_consent: (args): ConsentPreview =>
       harnessConsentPreview(
         `poauth-${String(args.userCode ?? 'HARNESS')}`,

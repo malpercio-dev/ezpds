@@ -47,6 +47,15 @@ pub fn connector_resource<'a>(
         .ok_or(InvalidTarget)
 }
 
+/// The host both consent screens name a connector by. Falls back to the whole entry when it has
+/// no host, so the user still sees what the operator configured.
+pub fn connector_host(connector: &str) -> String {
+    Url::parse(connector)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| connector.to_string())
+}
+
 /// Drop every scope a connector grant may never carry: `identity:`, `account:` and
 /// `transition:`. A connector's token is not bound to a key, so it is kept away from the scopes
 /// that change who the account is or stand in for full access.
@@ -126,5 +135,14 @@ mod tests {
             ),
             "atproto repo:app.bsky.feed.post rpc:app.bsky.feed.getTimeline?aud=*"
         );
+    }
+
+    #[test]
+    fn a_connector_is_named_by_its_host() {
+        assert_eq!(
+            connector_host("https://mcp.example.com:8443/mcp"),
+            "mcp.example.com"
+        );
+        assert_eq!(connector_host("urn:example:mcp"), "urn:example:mcp");
     }
 }
