@@ -49,6 +49,12 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 ENV EZPDS_DATA_DIR=/data \
     RUST_LOG=info
+# glibc allocator settings: without them the pds keeps the memory a burst of requests
+# used instead of returning it to the host. They must be in the environment before the
+# process starts. See docs/deploy.md → "Memory allocator settings".
+ENV MALLOC_ARENA_MAX=2 \
+    MALLOC_TRIM_THRESHOLD_=131072 \
+    MALLOC_MMAP_THRESHOLD_=131072
 # Documentation only; the actual listen port comes from EZPDS_PORT/$PORT at runtime.
 EXPOSE 8080
 # Entrypoint runs as root, chowns /data to relay, then execs the binary as relay (via gosu).

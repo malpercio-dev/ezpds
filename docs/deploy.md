@@ -40,6 +40,22 @@ The PDS container expects the following environment variables and mounts:
 - **`EZPDS_WAITLIST_ENABLED`** (optional, default `false`) - Opt-in for the public interest-signup waitlist (`POST /waitlist`, the `waitlist` capability): an unauthenticated, CORS-open endpoint a marketing page posts email + optional atproto handle to, read back by the operator via `GET /v1/admin/waitlist`. The per-IP signup cap is `EZPDS_RATE_LIMIT_WAITLIST_PER_5MIN` (default 30).
 - **`EZPDS_RATE_LIMIT_GET_REPO_FULL_COOLDOWN_SECS`** (optional, default `3600`) - Cooldown on repeat *full* `com.atproto.sync.getRepo` exports (no `since`): the same client IP asking for the same unchanged repo again inside the window gets `429` with `Retry-After`, counted in `rate_limit_rejections_total{limiter="get_repo_cooldown"}`. A new commit or a `since=` delta is always served, and `getRepo` stays exempt from the global per-IP cap. Exists because one indexer fleet re-downloading a 3.5 MB repo every two minutes was ~90% of production egress. `0` disables. A script that mirrors repos on a schedule should check `getLatestCommit` first and skip unchanged ones.
 
+#### Memory allocator settings
+
+The image sets three glibc variables so the PDS returns memory to the host after a burst of requests:
+
+| Variable | Value | Effect |
+|---|---|---|
+| `MALLOC_ARENA_MAX` | `2` | Limits how many separate memory pools the PDS's threads create |
+| `MALLOC_TRIM_THRESHOLD_` | `131072` | Returns free memory at the top of the main heap once it passes 128 KiB |
+| `MALLOC_MMAP_THRESHOLD_` | `131072` | Gives allocations of 128 KiB and up their own mapping, returned as soon as they are freed |
+
+The trailing underscores are part of the names. Both thresholds match glibc's starting values; setting them stops glibc from raising them as the process runs.
+
+In a synthetic load test on 2026-12-29 (three runs each, 8 Tokio threads, glibc 2.39), the PDS's private memory after the load ended averaged 59 MB with glibc's defaults, 33 MB with the arena limit alone, and 14 MB with all three. Throughput differed by less than the variation between runs. Production has not been measured yet.
+
+To override a value, set the same variable on the container. They have no effect on Litestream, which is written in Go and manages its own memory.
+
 ### Volumes
 - **`/data`** - Host directory bind-mounted for SQLite database persistence. The PDS creates `relay.db` and `relay.db-shm`/`relay.db-wal` (WAL files) inside. Must be writable by the container's non-root user (uid 10001). Host permissions should be `0750` or `0755`.
 
