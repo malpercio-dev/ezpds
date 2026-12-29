@@ -33,6 +33,8 @@ pub struct PendingOAuthAuthorization {
     pub match_code: Option<String>,
     /// The consent cards the sign-in page showed, as JSON (V088); `None` on older rows.
     pub consent_cards: Option<String>,
+    /// The resource indicator pushed at PAR (V077); classifies a connector request.
+    pub resource: Option<String>,
 }
 
 /// The fields a newly created pending request carries. Client metadata is snapshotted at creation
@@ -91,7 +93,7 @@ pub struct CompletedAuthorization {
 
 const SELECT_COLUMNS: &str = "request_id, client_id, client_name, redirect_uri, requested_scope, \
      login_hint, origin, ip, status, datetime(expires_at) <= datetime('now') AS is_expired, \
-     match_code, consent_cards";
+     match_code, consent_cards, resource";
 
 fn map_row(row: &sqlx::sqlite::SqliteRow) -> PendingOAuthAuthorization {
     use sqlx::Row;
@@ -108,6 +110,7 @@ fn map_row(row: &sqlx::sqlite::SqliteRow) -> PendingOAuthAuthorization {
         is_expired: row.get::<i64, _>("is_expired") != 0,
         match_code: row.get("match_code"),
         consent_cards: row.get("consent_cards"),
+        resource: row.get("resource"),
     }
 }
 

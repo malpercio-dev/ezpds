@@ -35,6 +35,11 @@ export type ConsentPreview = {
    * same. Empty from a server that predates them; the screen then lists `requestedScope`.
    */
   cards: ConsentCard[];
+  /**
+   * The connector's host when this request is for an MCP connector, whose access is not tied to a
+   * device key; the review then shows the sign-in page's notice. `null` otherwise.
+   */
+  connectorHost: string | null;
 };
 
 /**

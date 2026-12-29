@@ -36,6 +36,10 @@ docs {
   title, description, level, warning, details, grantValues, tokens), snapshotted when the page
   rendered, so the wallet reviews the same summary and toggles a card's `grantValues` together.
 
+  `connectorHost` names the connector's host when the request's `resource` is one of
+  `[oauth] connector_resources`, so the wallet shows the same notice as the sign-in page: the
+  access is not tied to a device key. `null` for every other request.
+
   Returns 404 for anything not currently pending (unknown/expired/terminal), so a guessed
   `user_code` reveals nothing. Rate-limited per IP (shares one limiter with the approve endpoint).
 }

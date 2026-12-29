@@ -103,8 +103,8 @@ access is not tied to a device key and what it cannot do.
 - The OAuth conformance suite keeps every assertion that PAR and DPoP are
   mandatory for other requests, and gains the connector handshake and its
   refusals.
-- The wallet's own consent screen does not yet show the unbound-access notice.
-  The browser consent page does. That is follow-up work.
+- The wallet's consent screen shows the same unbound-access notice as the browser
+  consent page (MM-680).
 - The sidecar must advertise the resource Custos is configured with, answer an
   unauthenticated request with a `401` naming its protected-resource metadata,
   and list the scopes a connector should request.
