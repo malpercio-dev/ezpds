@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-09
 - **Deciders:** malpercio
-- **Related:** MM-550 (spike), MM-642 (wayfinder map) and its resolutions MM-643–MM-646; ADR-0019 (auth.md agent authentication); ADR-0023 (sovereign child agents); ADR-0036 (sliding assertion renewal); design plan [2026-11-09-owner-gated-agent-scope-widening](../../design-plans/2026-11-09-owner-gated-agent-scope-widening.md); research note [2026-11-08-atproto-oauth-scope-widening](https://github.com/malpercio-dev/ezpds/blob/research/atproto-oauth-scope-widening/docs/research/2026-11-08-atproto-oauth-scope-widening.md) (branch `research/atproto-oauth-scope-widening`); `crates/custos-agents/src/routes/agents.rs`, `crates/custos-core/src/auth/oauth_scopes.rs`, `crates/custos-oauth/src/routes/oauth_token/jwt_bearer.rs`
+- **Related:** MM-550 (spike), MM-642 (wayfinder map) and its resolutions MM-643–MM-646; ADR-0019 (auth.md agent authentication); ADR-0023 (sovereign child agents); ADR-0036 (sliding assertion renewal); design plan [2026-11-09-owner-gated-agent-scope-widening](../../archive/design-plans/2026-11-09-owner-gated-agent-scope-widening.md); research note [2026-11-08-atproto-oauth-scope-widening](https://github.com/malpercio-dev/ezpds/blob/research/atproto-oauth-scope-widening/docs/research/2026-11-08-atproto-oauth-scope-widening.md) (branch `research/atproto-oauth-scope-widening`); `crates/custos-agents/src/routes/agents.rs`, `crates/custos-core/src/auth/oauth_scopes.rs`, `crates/custos-oauth/src/routes/oauth_token/jwt_bearer.rs`
 
 ## Context
 
