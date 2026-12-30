@@ -25,6 +25,11 @@ pub enum AdminAuditAction {
     AccountTakedown,
     /// An account takedown was cleared.
     AccountRestore,
+    /// One of an account's blobs was taken down (`com.atproto.admin.updateSubjectStatus`).
+    /// The subject is the account DID; the detail names the CID.
+    BlobTakedown,
+    /// A blob takedown was cleared.
+    BlobRestore,
     /// An account's credentials were swept (`/v1/admin/accounts/{id}/revoke-credentials`).
     CredentialsRevoked,
     /// Claim/invite codes were minted (native mint or `createInviteCode(s)`).
@@ -61,6 +66,8 @@ impl AdminAuditAction {
         match self {
             AdminAuditAction::AccountTakedown => "account_takedown",
             AdminAuditAction::AccountRestore => "account_restore",
+            AdminAuditAction::BlobTakedown => "blob_takedown",
+            AdminAuditAction::BlobRestore => "blob_restore",
             AdminAuditAction::CredentialsRevoked => "credentials_revoked",
             AdminAuditAction::ClaimCodesMinted => "claim_codes_minted",
             AdminAuditAction::ClaimCodeRevoked => "claim_code_revoked",
@@ -82,9 +89,11 @@ impl AdminAuditAction {
     /// route rejects it with a 400 (like the account listing's `status` filter) instead
     /// of silently returning an empty page.
     pub fn from_filter(value: &str) -> Option<Self> {
-        const ALL: [AdminAuditAction; 16] = [
+        const ALL: [AdminAuditAction; 18] = [
             AdminAuditAction::AccountTakedown,
             AdminAuditAction::AccountRestore,
+            AdminAuditAction::BlobTakedown,
+            AdminAuditAction::BlobRestore,
             AdminAuditAction::CredentialsRevoked,
             AdminAuditAction::ClaimCodesMinted,
             AdminAuditAction::ClaimCodeRevoked,
@@ -378,6 +387,8 @@ mod tests {
         for action in [
             AdminAuditAction::AccountTakedown,
             AdminAuditAction::AccountRestore,
+            AdminAuditAction::BlobTakedown,
+            AdminAuditAction::BlobRestore,
             AdminAuditAction::CredentialsRevoked,
             AdminAuditAction::ClaimCodesMinted,
             AdminAuditAction::ClaimCodeRevoked,

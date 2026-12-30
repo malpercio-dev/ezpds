@@ -13,6 +13,9 @@
 //! `account_largest_blob`) all resolve through `blob_owners`;
 //! [`account_uploaded_blob_metrics`] is the one query that bypasses it — see its doc for
 //! what that witnesses.
+//!
+//! `blob_takedowns` (V089) holds the operator's per-account refusals to serve a blob. It is
+//! separate from ownership so that a takedown outlives garbage collection and re-upload.
 
 use sqlx::SqlitePool;
 
@@ -193,7 +196,7 @@ pub async fn account_largest_blob(
 
 /// Look up a blob's physical metadata by CID, regardless of owner.
 ///
-/// The live read paths are otherwise all ownership-scoped ([`get_owned_blob`]); this
+/// The live read paths are otherwise all ownership-scoped ([`get_servable_blob`]); this
 /// ownership-independent lookup backs `blob_scrub`'s pre-write existence recheck (has
 /// `blob_gc` reclaimed this exact CID since the scrub pass's snapshot?) and tests.
 pub async fn get_blob_by_cid(pool: &SqlitePool, cid: &str) -> Result<Option<BlobRow>, sqlx::Error> {
@@ -203,12 +206,13 @@ pub async fn get_blob_by_cid(pool: &SqlitePool, cid: &str) -> Result<Option<Blob
         .await
 }
 
-/// Look up a blob's physical metadata by CID, but only if `account_did` owns a reference to it.
+/// Look up a blob's physical metadata by CID, but only if `account_did` owns a reference to it
+/// and the operator has not taken it down for that account.
 ///
-/// Backs `com.atproto.sync.getBlob`'s ownership check: a CID owned solely by another account
-/// reads as absent, so callers can return the same 404 for "no such CID" and "not this DID's
-/// blob" (no CID enumeration).
-pub async fn get_owned_blob(
+/// The one lookup behind both routes that serve blob bytes (`com.atproto.sync.getBlob` and the
+/// space `getBlob`). A CID owned solely by another account, and a taken-down one, read as
+/// absent, so callers return the same answer as for "no such CID" (no CID enumeration).
+pub async fn get_servable_blob(
     pool: &SqlitePool,
     account_did: &str,
     cid: &str,
@@ -216,7 +220,9 @@ pub async fn get_owned_blob(
     sqlx::query_as::<_, BlobRow>(
         "SELECT b.* FROM blobs b \
          JOIN blob_owners o ON o.cid = b.cid \
-         WHERE o.account_did = ? AND b.cid = ?",
+         WHERE o.account_did = ? AND b.cid = ? \
+           AND NOT EXISTS (SELECT 1 FROM blob_takedowns t \
+                           WHERE t.account_did = o.account_did AND t.cid = o.cid)",
     )
     .bind(account_did)
     .bind(cid)
@@ -224,10 +230,79 @@ pub async fn get_owned_blob(
     .await
 }
 
+/// Whether `account_did`'s blob `cid` is taken down, or `None` when the account neither owns
+/// the blob nor has a takedown recorded for it.
+///
+/// A takedown whose blob has since been garbage-collected still reads as `Some(true)`, so the
+/// operator can see and clear it.
+pub async fn blob_takedown_status<'e, E>(
+    executor: E,
+    account_did: &str,
+    cid: &str,
+) -> Result<Option<bool>, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let (taken_down, owned): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM blob_takedowns WHERE account_did = ?1 AND cid = ?2), \
+                EXISTS(SELECT 1 FROM blob_owners WHERE account_did = ?1 AND cid = ?2)",
+    )
+    .bind(account_did)
+    .bind(cid)
+    .fetch_one(executor)
+    .await?;
+    Ok((taken_down || owned).then_some(taken_down))
+}
+
+/// Outcome of [`set_blob_takedown`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum BlobTakedownChange {
+    /// The account neither owns the blob nor has a takedown recorded for it.
+    NotFound,
+    /// The blob was already in the requested state.
+    Unchanged,
+    /// The takedown was applied or cleared by this call.
+    Changed,
+}
+
+/// Apply or clear the takedown on one account's blob, inside the caller's transaction.
+///
+/// Only a blob the account owns can be taken down, so a mistyped CID is reported instead of
+/// recorded. Clearing works whether or not the blob is still stored.
+pub async fn set_blob_takedown(
+    tx: &mut SqliteTransaction<'_>,
+    account_did: &str,
+    cid: &str,
+    applied: bool,
+) -> Result<BlobTakedownChange, sqlx::Error> {
+    let sql = if applied {
+        "INSERT INTO blob_takedowns (account_did, cid, taken_down_at) \
+         SELECT account_did, cid, datetime('now') FROM blob_owners \
+         WHERE account_did = ? AND cid = ? \
+         ON CONFLICT(account_did, cid) DO NOTHING"
+    } else {
+        "DELETE FROM blob_takedowns WHERE account_did = ? AND cid = ?"
+    };
+    let result = sqlx::query(sql)
+        .bind(account_did)
+        .bind(cid)
+        .execute(&mut **tx)
+        .await?;
+    if result.rows_affected() > 0 {
+        return Ok(BlobTakedownChange::Changed);
+    }
+    Ok(
+        match blob_takedown_status(&mut **tx, account_did, cid).await? {
+            Some(_) => BlobTakedownChange::Unchanged,
+            None => BlobTakedownChange::NotFound,
+        },
+    )
+}
+
 /// Look up one account's ownership row for a blob CID.
 ///
 /// Part of the blob-store query surface; the live paths check ownership via joins
-/// ([`get_owned_blob`], `present_cids`), so only tests consume the row directly.
+/// ([`get_servable_blob`], `present_cids`), so only tests consume the row directly.
 #[allow(dead_code)]
 pub async fn get_owner(
     pool: &SqlitePool,
@@ -706,18 +781,18 @@ mod tests {
         assert_eq!(owner_b.temp_until.as_deref(), Some("2030-06-01 00:00:00"));
 
         // Both see the blob through the ownership-checked lookup.
-        assert!(get_owned_blob(&pool, &a, "bafshared")
+        assert!(get_servable_blob(&pool, &a, "bafshared")
             .await
             .unwrap()
             .is_some());
-        assert!(get_owned_blob(&pool, &b, "bafshared")
+        assert!(get_servable_blob(&pool, &b, "bafshared")
             .await
             .unwrap()
             .is_some());
     }
 
     #[tokio::test]
-    async fn get_owned_blob_hides_other_accounts_blob() {
+    async fn get_servable_blob_hides_other_accounts_blob() {
         let pool = test_pool().await;
         let a = insert_account(&pool, "did:plc:ownedonly").await;
         insert_account(&pool, "did:plc:notowner").await;
@@ -734,14 +809,115 @@ mod tests {
         .await
         .unwrap();
 
-        assert!(get_owned_blob(&pool, &a, "bafowned")
+        assert!(get_servable_blob(&pool, &a, "bafowned")
             .await
             .unwrap()
             .is_some());
-        assert!(get_owned_blob(&pool, "did:plc:notowner", "bafowned")
+        assert!(get_servable_blob(&pool, "did:plc:notowner", "bafowned")
             .await
             .unwrap()
             .is_none());
+    }
+
+    async fn set_takedown(
+        pool: &SqlitePool,
+        did: &str,
+        cid: &str,
+        applied: bool,
+    ) -> BlobTakedownChange {
+        let mut tx = pool.begin().await.unwrap();
+        let change = set_blob_takedown(&mut tx, did, cid, applied).await.unwrap();
+        tx.commit().await.unwrap();
+        change
+    }
+
+    async fn is_servable(pool: &SqlitePool, did: &str, cid: &str) -> bool {
+        get_servable_blob(pool, did, cid).await.unwrap().is_some()
+    }
+
+    #[tokio::test]
+    async fn blob_takedown_covers_one_account_and_is_reversible() {
+        let pool = test_pool().await;
+        let a = insert_account(&pool, "did:plc:tda").await;
+        let b = insert_account(&pool, "did:plc:tdb").await;
+        for did in [&a, &b] {
+            insert_blob(
+                &pool,
+                "bafbad",
+                did,
+                "image/png",
+                8,
+                "p",
+                "2030-01-01 00:00:00",
+            )
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(
+            set_takedown(&pool, &a, "bafbad", true).await,
+            BlobTakedownChange::Changed
+        );
+        assert_eq!(
+            set_takedown(&pool, &a, "bafbad", true).await,
+            BlobTakedownChange::Unchanged
+        );
+        assert!(!is_servable(&pool, &a, "bafbad").await);
+        assert!(is_servable(&pool, &b, "bafbad").await, "B's copy stays up");
+
+        assert_eq!(
+            set_takedown(&pool, &a, "bafbad", false).await,
+            BlobTakedownChange::Changed
+        );
+        assert_eq!(
+            set_takedown(&pool, &a, "bafbad", false).await,
+            BlobTakedownChange::Unchanged
+        );
+        assert!(is_servable(&pool, &a, "bafbad").await);
+
+        assert_eq!(
+            set_takedown(&pool, &a, "baftypo", true).await,
+            BlobTakedownChange::NotFound
+        );
+    }
+
+    /// The reason `blob_takedowns` is its own table: GC deletes the ownership and physical
+    /// rows, and either path that recreates them must not bring the blob back.
+    #[tokio::test]
+    async fn blob_takedown_survives_gc_reupload_and_adoption() {
+        let pool = test_pool().await;
+        let did = insert_test_account(&pool).await;
+        let upload = |temp_until: &'static str| {
+            insert_blob(&pool, "bafbad", &did, "image/png", 8, "p", temp_until)
+        };
+        upload("2020-01-01 00:00:00").await.unwrap();
+        set_takedown(&pool, &did, "bafbad", true).await;
+
+        assert!(delete_expired_owner(&pool, &did, "bafbad").await.unwrap());
+        assert!(delete_blob_if_unowned(&pool, "bafbad")
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            blob_takedown_status(&pool, &did, "bafbad").await.unwrap(),
+            Some(true),
+            "still reported once the bytes are gone"
+        );
+
+        upload("2030-01-01 00:00:00").await.unwrap();
+        assert!(!is_servable(&pool, &did, "bafbad").await, "re-upload");
+
+        sqlx::query("DELETE FROM blob_owners")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(upsert_owner_referenced(&pool, &did, "bafbad", 1)
+            .await
+            .unwrap());
+        assert!(!is_servable(&pool, &did, "bafbad").await, "adoption");
+
+        set_takedown(&pool, &did, "bafbad", false).await;
+        assert!(is_servable(&pool, &did, "bafbad").await);
     }
 
     #[tokio::test]

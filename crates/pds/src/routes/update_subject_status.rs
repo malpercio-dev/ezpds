@@ -1,23 +1,25 @@
 // pattern: Imperative Shell
 //
-// Gathers: admin credentials (master token or signed device request), the subject DID and
-//          requested `takedown` status from the request body
-// Processes: admin auth → flip `taken_down_at` → emit an `#account` firehose event reflecting
-//            the account's full resulting lifecycle (not just the takedown dimension) on a real
-//            transition
+// Gathers: admin credentials (master token or signed device request), the subject (an account or
+//          one of its blobs) and requested `takedown` status from the request body
+// Processes: admin auth → account: flip `taken_down_at` and emit an `#account` firehose event
+//            reflecting the full resulting lifecycle on a real transition; blob: record or clear
+//            the takedown, no event
 // Returns: 200 OK with the resulting subject/takedown status; ApiError on failure
 
-//! `POST /xrpc/com.atproto.admin.updateSubjectStatus` — apply or clear an account-level
-//! takedown.
+//! `POST /xrpc/com.atproto.admin.updateSubjectStatus` — apply or clear a takedown on an
+//! account or on one of its blobs.
 //!
-//! `subject` is a `com.atproto.admin.defs#repoRef`, `takedown` a `#statusAttr`;
-//! record/blob subjects and the `deactivated` field are unsupported (ezpds tracks
-//! lifecycle state per-account only). Admin-authed via `require_admin_json`. A real
-//! transition emits an `#account` firehose event reflecting the account's full derived
-//! lifecycle — clearing a takedown is not necessarily `active: true` when the account
-//! is also suspended or deactivated; an idempotent repeat is a 200 no-op that emits
-//! nothing. Response view types are shared with `get_subject_status` via
-//! `admin_subject_defs`.
+//! `subject` is a `com.atproto.admin.defs#repoRef` or `#repoBlobRef`, `takedown` a
+//! `#statusAttr`; record subjects and the `deactivated` field are unsupported. Admin-authed
+//! via `require_admin_json`. A real account transition emits an `#account` firehose event
+//! reflecting the account's full derived lifecycle — clearing a takedown is not necessarily
+//! `active: true` when the account is also suspended or deactivated; an idempotent repeat is a
+//! 200 no-op that emits nothing. The subject type is shared with `get_subject_status` via `admin_subject_defs`.
+//!
+//! A blob takedown covers one account's copy: `sync.getBlob` and the space `getBlob` then
+//! answer as if the blob did not exist, while another account that owns the same bytes keeps
+//! serving them. It emits no event, because the repo itself does not change.
 
 use axum::{
     body::Bytes,
@@ -27,34 +29,14 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use common::{ApiError, ErrorCode};
+use common::{ApiError, ApiResultExt, Did, ErrorCode};
 
 use crate::app::AppState;
-use crate::routes::admin_subject_defs::{RepoRefView, StatusAttrView};
-use custos_core::auth::guards::require_admin_json;
-use custos_core::identity::did::is_valid_did;
+use crate::routes::admin_subject_defs::{AdminSubject, StatusAttrView};
+use custos_core::auth::guards::{require_admin_json, AdminActor};
 use custos_db::accounts::{set_account_takedown, TakedownStateChange};
 use custos_db::admin_audit::{record_admin_audit_event, AdminAuditAction};
-
-/// `subject` is a lexicon union (`com.atproto.admin.defs#repoRef` | `com.atproto.repo.strongRef`
-/// | `com.atproto.repo.strongRef` blob variant); `$type` is the discriminant. ezpds only
-/// implements the `repoRef` (account-level) arm, so `$type` is required and checked explicitly
-/// rather than inferred from which fields happen to be present — a body that merely has a `did`
-/// field is not necessarily a `repoRef`.
-const REPO_REF_TYPE: &str = "com.atproto.admin.defs#repoRef";
-
-/// `com.atproto.admin.defs#repoRef` — the only subject type this endpoint accepts. Record- and
-/// blob-level takedown (the reference PDS's other subject kinds) are not modelled here; ezpds
-/// only tracks lifecycle state per-account. Unlike [`StatusAttrInput`], `repoRef` has no optional
-/// lexicon field ezpds chooses not to persist, so an unrecognised field is rejected outright
-/// rather than silently ignored — it means the caller sent something other than a plain repoRef.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RepoRefSubject {
-    #[serde(rename = "$type")]
-    type_: String,
-    did: String,
-}
+use custos_db::blobs::{set_blob_takedown, BlobTakedownChange};
 
 /// `com.atproto.admin.defs#statusAttr`. `ref` (an optional free-text reason) is accepted by the
 /// lexicon but ezpds has no column to persist it in, so it is parsed-and-discarded rather than
@@ -66,7 +48,7 @@ struct StatusAttrInput {
 
 #[derive(Deserialize)]
 struct UpdateSubjectStatusBody {
-    subject: RepoRefSubject,
+    subject: AdminSubject,
     /// The only status dimension this endpoint writes. `deactivated` (the lexicon's other
     /// `StatusAttr` field) is intentionally unsupported here — self-service deactivation already
     /// has its own endpoint (`deactivateAccount`), and an admin-driven deactivation is not part
@@ -76,13 +58,13 @@ struct UpdateSubjectStatusBody {
 
 #[derive(Serialize)]
 pub struct UpdateSubjectStatusResponse {
-    subject: RepoRefView,
+    subject: AdminSubject,
     takedown: StatusAttrView,
 }
 
 /// POST /xrpc/com.atproto.admin.updateSubjectStatus
 ///
-/// Apply or clear an account takedown. Admin-authed: the master token **or** an active
+/// Apply or clear an account or blob takedown. Admin-authed: the master token **or** an active
 /// companion-app device's signed request ([`require_admin_json`]). A taken-down account is
 /// rejected by the repo-write gate and the public sync/login paths (`AccountLifecycle`), and a
 /// real transition emits an `#account` firehose event so relays stop (or resume) serving the
@@ -116,27 +98,26 @@ pub async fn update_subject_status(
         .into_response()
     })?;
 
-    if payload.subject.type_ != REPO_REF_TYPE {
-        return Err(ApiError::new(
-            ErrorCode::InvalidRequest,
-            format!("subject.$type must be {REPO_REF_TYPE}"),
-        )
-        .into_response());
-    }
-    if !is_valid_did(&payload.subject.did) {
-        return Err(
-            ApiError::new(ErrorCode::InvalidRequest, "subject.did is not a valid DID")
-                .into_response(),
-        );
-    }
     let Some(takedown) = payload.takedown else {
         return Err(ApiError::new(
             ErrorCode::InvalidRequest,
-            "takedown is required (deactivated and record/blob subjects are not supported)",
+            "takedown is required (deactivated and record subjects are not supported)",
         )
         .into_response());
     };
-    let did = payload.subject.did;
+    let applied = takedown.applied;
+    let did = match &payload.subject {
+        AdminSubject::Repo { did } => did.clone(),
+        AdminSubject::Blob { did, cid, .. } => {
+            update_blob_takedown(&state, &actor, did, cid, applied)
+                .await
+                .map_err(IntoResponse::into_response)?;
+            return Ok(Json(UpdateSubjectStatusResponse {
+                subject: payload.subject,
+                takedown: StatusAttrView { applied },
+            }));
+        }
+    };
 
     // Open a transaction so the status transition and its firehose `#account` event (if any)
     // commit atomically — see `deactivate_account.rs`. The sequencer lock is acquired *before*
@@ -150,7 +131,6 @@ pub async fn update_subject_status(
         .into_response()
     })?;
 
-    let applied = takedown.applied;
     match set_account_takedown(&mut tx, &did, applied)
         .await
         .map_err(IntoResponse::into_response)?
@@ -180,7 +160,7 @@ pub async fn update_subject_status(
             let active = lifecycle.is_active();
             let status = lifecycle.as_status_str().map(str::to_string);
             let pending = emit_guard
-                .stage_account(&mut tx, did.clone(), active, status)
+                .stage_account(&mut tx, did.to_string(), active, status)
                 .await
                 .map_err(|e| {
                     {
@@ -204,7 +184,7 @@ pub async fn update_subject_status(
                 &mut *tx,
                 actor.as_log_str().as_ref(),
                 audit_action,
-                Some(&did),
+                Some(did.as_str()),
                 "ok",
                 Some(&audit_detail),
             )
@@ -228,12 +208,55 @@ pub async fn update_subject_status(
     }
 
     Ok(Json(UpdateSubjectStatusResponse {
-        subject: RepoRefView {
-            type_: "com.atproto.admin.defs#repoRef",
-            did: did.clone(),
-        },
+        subject: payload.subject,
         takedown: StatusAttrView { applied },
     }))
+}
+
+/// Apply or clear one blob's takedown and audit a real transition in the same transaction.
+async fn update_blob_takedown(
+    state: &AppState,
+    actor: &AdminActor,
+    did: &Did,
+    cid: &str,
+    applied: bool,
+) -> Result<(), ApiError> {
+    const FAILED: &str = "failed to update blob status";
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .or_internal_as("failed to open blob takedown transaction", FAILED)?;
+    let change = set_blob_takedown(&mut tx, did, cid, applied)
+        .await
+        .or_internal_as("failed to write blob takedown", FAILED)?;
+    match change {
+        BlobTakedownChange::NotFound => {
+            return Err(ApiError::new(ErrorCode::NotFound, "subject blob not found"));
+        }
+        BlobTakedownChange::Unchanged => return Ok(()),
+        BlobTakedownChange::Changed => {}
+    }
+    let action = if applied {
+        AdminAuditAction::BlobTakedown
+    } else {
+        AdminAuditAction::BlobRestore
+    };
+    let detail = serde_json::json!({ "cid": cid }).to_string();
+    record_admin_audit_event(
+        &mut *tx,
+        actor.as_log_str().as_ref(),
+        action,
+        Some(did.as_str()),
+        "ok",
+        Some(&detail),
+    )
+    .await?;
+    tx.commit()
+        .await
+        .or_internal_as("failed to commit blob takedown transaction", FAILED)?;
+    tracing::info!(did = %did, cid, applied, actor = %actor.as_log_str(), "blob takedown status updated");
+    Ok(())
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -413,7 +436,7 @@ mod tests {
 
     #[tokio::test]
     async fn subject_with_unknown_field_returns_400() {
-        // deny_unknown_fields on RepoRefSubject: an extra field (e.g. a strongRef's `uri`/`cid`
+        // deny_unknown_fields on AdminSubject: an extra field (e.g. a strongRef's `uri`/`cid`
         // smuggled alongside `did`) is rejected rather than silently ignored.
         let state = test_state_with_admin_token().await;
         insert_account(&state.db, "did:plc:usstd9", "usstd9@example.com").await;
@@ -479,6 +502,99 @@ mod tests {
         .to_string();
         let response = app(state).oneshot(request(&body, None)).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// End-to-end over the real router: take one blob down, watch `sync.getBlob` and
+    /// `getSubjectStatus` follow, then restore it.
+    #[tokio::test]
+    async fn blob_takedown_and_restore_round_trip() {
+        const DID: &str = "did:plc:usstdblob";
+        let mut state = test_state_with_admin_token().await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = (*state.config).clone();
+        config.data_dir = dir.path().to_path_buf();
+        state.core.config = std::sync::Arc::new(config);
+        insert_account(&state.db, DID, "usstdblob@example.com").await;
+        let cid =
+            custos_blobs::test_support::add_blob(&state, DID, b"bad", "2030-01-01 00:00:00").await;
+        let mut rx = state.firehose.subscribe();
+
+        let get = |uri: String| {
+            let request = Request::builder()
+                .uri(uri)
+                .header("Authorization", "Bearer test-admin-token")
+                .body(Body::empty())
+                .unwrap();
+            app(state.clone()).oneshot(request)
+        };
+
+        for (applied, blob_status) in [(true, StatusCode::NOT_FOUND), (false, StatusCode::OK)] {
+            let body = serde_json::json!({
+                "subject": {
+                    "$type": "com.atproto.admin.defs#repoBlobRef",
+                    "did": DID,
+                    "cid": cid,
+                    "recordUri": format!("at://{DID}/app.bsky.feed.post/3jui7kd54zh2y"),
+                },
+                "takedown": {"applied": applied},
+            });
+            // The repeat is a no-op: 200, and no second audit row (counted below).
+            for _ in 0..2 {
+                let response = app(state.clone())
+                    .oneshot(request(&body.to_string(), Some("test-admin-token")))
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                assert_eq!(body_json(response).await, body, "the subject is echoed");
+            }
+
+            let blob = get(format!(
+                "/xrpc/com.atproto.sync.getBlob?did={DID}&cid={cid}"
+            ));
+            assert_eq!(blob.await.unwrap().status(), blob_status);
+
+            let status = get(format!(
+                "/xrpc/com.atproto.admin.getSubjectStatus?did={DID}&blob={cid}"
+            ));
+            let status = body_json(status.await.unwrap()).await;
+            assert_eq!(
+                status,
+                serde_json::json!({
+                    "subject": {
+                        "$type": "com.atproto.admin.defs#repoBlobRef",
+                        "did": DID,
+                        "cid": cid,
+                    },
+                    "takedown": {"applied": applied},
+                })
+            );
+        }
+
+        let unknown = custos_core::blob_store::compute_cid(b"never uploaded");
+        let body = serde_json::json!({
+            "subject": {"$type": "com.atproto.admin.defs#repoBlobRef", "did": DID, "cid": unknown},
+            "takedown": {"applied": true},
+        });
+        let response = app(state.clone())
+            .oneshot(request(&body.to_string(), Some("test-admin-token")))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        assert!(rx.try_recv().is_err(), "a blob takedown emits no event");
+        let audit: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT action, subject, detail FROM admin_audit_events ORDER BY rowid")
+                .fetch_all(&state.db)
+                .await
+                .unwrap();
+        let detail = serde_json::json!({ "cid": cid }).to_string();
+        assert_eq!(
+            audit,
+            [
+                ("blob_takedown".into(), DID.into(), detail.clone()),
+                ("blob_restore".into(), DID.into(), detail),
+            ]
+        );
     }
 
     #[tokio::test]

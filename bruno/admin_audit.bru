@@ -27,7 +27,8 @@ docs {
 
   The server-wide admin audit log (`admin_audit_events`, V052): every privileged
   mutating admin action, newest first, attributed to the credential that signed it.
-  Actions covered: `account_takedown`, `account_restore`, `credentials_revoked`,
+  Actions covered: `account_takedown`, `account_restore`, `blob_takedown`,
+  `blob_restore`, `credentials_revoked`,
   `claim_codes_minted`, `claim_code_revoked`, `pairing_code_minted`,
   `device_registered`, `device_revoked`, `transfer_cancelled`, `request_crawl`,
   `email_updated`, `reset_token_issued`, `signing_key_created`, `repo_resynced`. Only real state

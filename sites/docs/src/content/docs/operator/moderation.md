@@ -55,6 +55,42 @@ control over your infrastructure, not custody over their identity; keep that
 distinction clear when you communicate an action.
 :::
 
+## Taking down a single blob
+
+You can stop serving one image or video without touching the rest of the account.
+The console has no screen for this yet, so call the server with your admin token:
+
+```bash
+curl -X POST "https://your-server.example/xrpc/com.atproto.admin.updateSubjectStatus" \
+  -H "Authorization: Bearer $EZPDS_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "subject": {
+      "$type": "com.atproto.admin.defs#repoBlobRef",
+      "did": "did:plc:example",
+      "cid": "bafkreiexample"
+    },
+    "takedown": { "applied": true }
+  }'
+```
+
+Send the same request with `"applied": false` to restore it. To check the current
+state, call `com.atproto.admin.getSubjectStatus?did=<did>&blob=<cid>`. Each change is
+recorded in the audit log as `blob_takedown` or `blob_restore`.
+
+While a blob is down, your server answers "blob not found" for it, in public repos
+and in spaces. The takedown holds even if the user deletes the post and uploads the
+same file again. Know its limits:
+
+- **It can't recall copies.** Your server tells caches they may keep a public blob
+  for a year. A CDN, an app's image service, or a browser that already fetched the
+  blob can keep showing it. Ask the operator of that service to remove its copy.
+- **It covers one account.** If another account uploaded the same file, take that
+  one down too.
+- **The blob is still listed.** `listBlobs` names its CID, as the reference server
+  does, and the post that uses it stays up. The file also stays on your disk, so
+  that you can restore it.
+
 ## Labeler watching — flagged accounts
 
 Custos can watch ATProto **labelers** (moderation services) and flag any hosted

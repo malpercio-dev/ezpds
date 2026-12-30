@@ -6,7 +6,7 @@
 //! this route serves the same stored bytes as the public `sync.getBlob` — but only to a caller
 //! the space read seam admits, and only for a blob some record in this `(space, repo)` still
 //! references. An unreferenced-but-stored blob, an unknown CID, a CID owned by another
-//! account, and any CID in a repo never written to all read as the same `BlobNotFound`:
+//! account, a blob the operator took down, and any CID in a repo never written to all read as the same `BlobNotFound`:
 //! whether an unreferenced blob exists is not a fact a space reader is entitled to learn (the
 //! reference's `isBlobInSpace` posture).
 
@@ -52,7 +52,7 @@ pub async fn space_get_blob(
         return Err(blob_not_found());
     }
 
-    let blob = custos_db::blobs::get_owned_blob(&state.db, &params.repo, &params.cid)
+    let blob = custos_db::blobs::get_servable_blob(&state.db, &params.repo, &params.cid)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, cid = %params.cid, "failed to query blob metadata");

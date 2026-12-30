@@ -505,7 +505,8 @@ async fn list_blobs_enumerates_referenced_cids() {
 }
 
 /// getBlob serves a referenced blob's bytes privately, and answers the same BlobNotFound for
-/// a stored-but-unreferenced blob as for an unknown CID — existence is never disclosed.
+/// a stored-but-unreferenced or taken-down blob as for an unknown CID — existence is never
+/// disclosed.
 #[tokio::test]
 async fn get_blob_serves_referenced_and_hides_unreferenced() {
     let (state, _kp) = setup().await;
@@ -529,6 +530,22 @@ async fn get_blob_serves_referenced_and_hides_unreferenced() {
         "a space blob is never publicly cacheable"
     );
     assert_eq!(body_bytes(response).await, b"the referenced bytes");
+
+    // A taken-down blob reads exactly like the unreferenced one below.
+    let mut tx = state.db.begin().await.unwrap();
+    custos_db::blobs::set_blob_takedown(&mut tx, DID, &referenced, true)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let response = crate::test_support::test_app(state.clone())
+        .oneshot(get(
+            &format!("com.atproto.space.getBlob?space={SPACE}&repo={DID}&cid={referenced}"),
+            &token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(response).await["error"], "BlobNotFound");
 
     let response = crate::test_support::test_app(state.clone())
         .oneshot(get(
