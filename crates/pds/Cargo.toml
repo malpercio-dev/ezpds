@@ -89,6 +89,8 @@ custos-oauth = { workspace = true, features = ["test-support"] }
 custos-spaces = { workspace = true, features = ["test-support"] }
 tower = { workspace = true }
 tempfile = { workspace = true }
+# Paused time, for the export lease's expiry tests.
+tokio = { workspace = true, features = ["test-util"] }
 # Minting ES256K service-auth test tokens (the curve bsky.social signs with);
 # production code only verifies, via the crypto crate's curve dispatch.
 k256 = { workspace = true }

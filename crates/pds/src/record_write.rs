@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::http::{HeaderMap, Method, Uri};
-use sqlx::SqlitePool;
 
 use crate::app::AppState;
 use common::{ApiError, ErrorCode};
@@ -796,7 +795,7 @@ pub async fn commit_repo_write(
     // failure — or a diff failure that left `gc_keep` `None` — leaves the blocks for the next
     // successful write's exhaustive GC to reclaim; the (durable) write never fails on GC.
     if let Some(keep) = gc_keep {
-        if let Err(e) = gc_repo_blocks(&state.db, did, new_root, &keep).await {
+        if let Err(e) = gc_repo_blocks(state, did, new_root, &keep).await {
             tracing::warn!(error = %e, did = %did, "post-commit block GC failed (non-fatal)");
         }
     }
@@ -831,13 +830,22 @@ pub(crate) fn split_record_path(mst_key: &str) -> (String, String) {
 /// "unreachable" rows this sweep would destroy. As a second line of defense, the sweep is skipped
 /// entirely when `root` is no longer the persisted head — a keep-set computed from a superseded root
 /// does not contain the current head's blocks, so deleting against it would corrupt the repo.
+///
+/// Also skipped (returning 0) while a `getRepo` export holds a lease on the repo; see
+/// [`crate::export_lease`]. A later write's pass reclaims what this one left.
 pub async fn gc_repo_blocks(
-    pool: &SqlitePool,
+    state: &AppState,
     did: &str,
     root: repo_engine::Cid,
     reachable: &std::collections::HashSet<String>,
 ) -> Result<u64, ApiError> {
-    let current_root = custos_db::accounts::current_repo_root(pool, did)
+    // Held until the deletes finish, so an export starting meanwhile waits for them.
+    let Some(_collecting) = state.export_leases.try_collect(did).await else {
+        tracing::debug!(did = %did, "skipping block GC: repo export in progress");
+        return Ok(0);
+    };
+
+    let current_root = custos_db::accounts::current_repo_root(&state.db, did)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, did = %did, "failed to read repo head for GC");
@@ -852,7 +860,7 @@ pub async fn gc_repo_blocks(
         return Ok(0);
     }
 
-    custos_db::blocks::delete_unreachable_blocks(pool, did, reachable)
+    custos_db::blocks::delete_unreachable_blocks(&state.db, did, reachable)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, did = %did, "failed to delete unreachable blocks");
@@ -926,8 +934,8 @@ mod tests {
         // empty keep-set would delete every owned block and the current head would fail to open —
         // so this asserts the guard fires, not merely that a correct keep-set was passed.
         let stale_cid = repo_engine::Cid::try_from(stale_root.as_str()).unwrap();
-        let _ = super::gc_repo_blocks(&state.db, did, stale_cid, &std::collections::HashSet::new())
-            .await;
+        let _ =
+            super::gc_repo_blocks(&state, did, stale_cid, &std::collections::HashSet::new()).await;
 
         let store = SqliteBlockStore::new(state.db.clone(), did.to_string());
         let current_cid = repo_engine::Cid::try_from(current_root.as_str()).unwrap();
