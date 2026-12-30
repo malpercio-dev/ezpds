@@ -1,16 +1,17 @@
 // pattern: Imperative Shell
 //
-// Gathers: admin credentials (master token or signed device request), the subject DID
-// Processes: admin auth → read the account's current lifecycle
+// Gathers: admin credentials (master token or signed device request), the subject DID and,
+//          for a blob, its CID
+// Processes: admin auth → read the account's current lifecycle or the blob's takedown
 // Returns: 200 OK with the subject/takedown status; ApiError on failure
 
-//! `GET /xrpc/com.atproto.admin.getSubjectStatus` — report an account's current
-//! takedown status.
+//! `GET /xrpc/com.atproto.admin.getSubjectStatus` — report whether an account, or
+//! one of its blobs, is taken down.
 //!
-//! Only the `com.atproto.admin.defs#repoRef` (account-level) subject kind is supported —
-//! ezpds does not model record- or blob-level takedown. Admin-authed via
-//! `require_admin`. An invalid DID → 400; an unknown one → 404. Response view types are
-//! shared with `update_subject_status` via `admin_subject_defs`.
+//! `did` alone names the account; `did` + `blob` (a CID) names a blob. Record subjects are not
+//! supported. Admin-authed via `require_admin`. An invalid DID → 400; an unknown account or
+//! blob → 404. A taken-down blob is still reported after its bytes are garbage-collected. The
+//! subject type is shared with `update_subject_status` via `admin_subject_defs`.
 
 use axum::{
     body::Bytes,
@@ -20,31 +21,31 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use common::{ApiError, ErrorCode};
+use common::{ApiError, ApiResultExt, Did, ErrorCode};
 
 use crate::app::AppState;
-use crate::routes::admin_subject_defs::{RepoRefView, StatusAttrView};
+use crate::routes::admin_subject_defs::{AdminSubject, StatusAttrView};
 use custos_core::auth::guards::require_admin;
-use custos_core::identity::did::is_valid_did;
 use custos_db::accounts::{get_repo_status, AccountLifecycle};
+use custos_db::blobs::blob_takedown_status;
 
 #[derive(Deserialize)]
 pub struct GetSubjectStatusParams {
     did: String,
+    /// CID of one of the account's blobs. Absent for the account itself.
+    blob: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct GetSubjectStatusResponse {
-    subject: RepoRefView,
+    subject: AdminSubject,
     takedown: StatusAttrView,
 }
 
-/// GET /xrpc/com.atproto.admin.getSubjectStatus?did=<did>
+/// GET /xrpc/com.atproto.admin.getSubjectStatus?did=<did>[&blob=<cid>]
 ///
-/// Report an account's current takedown status. Admin-authed: the master token **or** an
-/// active companion-app device's signed request ([`require_admin`]). Only the `com.atproto.
-/// admin.defs#repoRef` subject kind (account-level) is supported — ezpds does not model
-/// record- or blob-level takedown. A non-existent DID is a 404.
+/// Report an account's or blob's current takedown status. Admin-authed: the master token **or**
+/// an active companion-app device's signed request ([`require_admin`]).
 pub async fn get_subject_status(
     State(state): State<AppState>,
     method: Method,
@@ -57,17 +58,36 @@ pub async fn get_subject_status(
         .await
         .map_err(IntoResponse::into_response)?;
 
-    if !is_valid_did(&params.did) {
-        return Err(
-            ApiError::new(ErrorCode::InvalidRequest, "did is not a valid DID").into_response(),
-        );
+    let did = Did::parse(params.did).map_err(|_| {
+        ApiError::new(ErrorCode::InvalidRequest, "did is not a valid DID").into_response()
+    })?;
+
+    if let Some(cid) = params.blob {
+        let applied = blob_takedown_status(&state.db, &did, &cid)
+            .await
+            .or_internal_as(
+                "failed to query blob takedown",
+                "failed to get subject status",
+            )
+            .and_then(|status| {
+                status.ok_or_else(|| ApiError::new(ErrorCode::NotFound, "subject blob not found"))
+            })
+            .map_err(IntoResponse::into_response)?;
+        return Ok(Json(GetSubjectStatusResponse {
+            subject: AdminSubject::Blob {
+                did,
+                cid,
+                record_uri: None,
+            },
+            takedown: StatusAttrView { applied },
+        }));
     }
 
-    let row = get_repo_status(&state.db, &params.did)
+    let row = get_repo_status(&state.db, &did)
         .await
         .map_err(|e| {
             {
-                tracing::error!(error = %e, did = %params.did, "failed to query subject status");
+                tracing::error!(error = %e, did = %did, "failed to query subject status");
                 ApiError::new(ErrorCode::InternalError, "failed to get subject status")
             }
             .into_response()
@@ -77,10 +97,7 @@ pub async fn get_subject_status(
         })?;
 
     Ok(Json(GetSubjectStatusResponse {
-        subject: RepoRefView {
-            type_: "com.atproto.admin.defs#repoRef",
-            did: params.did,
-        },
+        subject: AdminSubject::Repo { did },
         takedown: StatusAttrView {
             applied: matches!(row.lifecycle, AccountLifecycle::TakenDown),
         },

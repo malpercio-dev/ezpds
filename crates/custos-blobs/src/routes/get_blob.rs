@@ -8,6 +8,10 @@
 //! `Cache-Control: public, max-age=31536000, immutable` — the aggressive caching is safe only
 //! because the bytes were just verified.
 //!
+//! A blob the operator has taken down is the same generic 404 as an absent one. The takedown
+//! stops this server from serving the blob; it cannot recall a copy the `immutable` header
+//! already let a cache keep.
+//!
 //! A hash mismatch is the same generic 404 as an absent blob: corrupt bytes are never served,
 //! since downstream caches would keep them as canonical. The mismatch is error-logged and
 //! counted on `blob_scrub_flagged_total`, so the corruption stays visible to the operator while
@@ -47,10 +51,10 @@ pub async fn get_blob(
     LexiconParams(params): LexiconParams<GetBlobParams>,
 ) -> Result<Response, ApiError> {
     // 1. Look up blob metadata by CID, scoped to the requested DID's ownership rows
-    //    (`blob_owners` — the same content may be owned by several accounts). A missing CID
-    //    and a CID owned only by another DID return the same generic 404, so an attacker
-    //    cannot enumerate which CIDs exist on the server.
-    let blob = blobs::get_owned_blob(&state.db, &params.did, &params.cid)
+    //    (`blob_owners` — the same content may be owned by several accounts). A missing CID,
+    //    a CID owned only by another DID, and a taken-down blob return the same generic 404,
+    //    so an attacker cannot enumerate which CIDs exist on the server.
+    let blob = blobs::get_servable_blob(&state.db, &params.did, &params.cid)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, cid = %params.cid, "failed to query blob metadata");

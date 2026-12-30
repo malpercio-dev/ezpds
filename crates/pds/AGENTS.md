@@ -139,8 +139,8 @@ the rest. The OAuth endpoints live in [`custos-oauth`](../custos-oauth/AGENTS.md
 | `revoke_app_password.rs` | `POST /xrpc/com.atproto.server.revokeAppPassword` — delete an app password and its sessions atomically (idempotent 200); full access required |
 | `get_session.rs` | `GET /xrpc/com.atproto.server.getSession` |
 | `get_service_auth.rs` | `GET /xrpc/com.atproto.server.getServiceAuth` — mint a short-lived inter-service JWT for a requested `aud`, optional `lxm`/`exp` bounds; shares the mint helper with `service_proxy.rs` |
-| `update_subject_status.rs` | `POST /xrpc/com.atproto.admin.updateSubjectStatus` — apply/clear an account takedown; admin-authed; subject-kind limits and firehose semantics in the module doc |
-| `get_subject_status.rs` | `GET /xrpc/com.atproto.admin.getSubjectStatus` — report an account's takedown status; admin-authed — see module doc |
+| `update_subject_status.rs` | `POST /xrpc/com.atproto.admin.updateSubjectStatus` — apply/clear an account or blob takedown; admin-authed; subject-kind limits and firehose semantics in the module doc |
+| `get_subject_status.rs` | `GET /xrpc/com.atproto.admin.getSubjectStatus` — report an account's or blob's takedown status; admin-authed — see module doc |
 | `admin_subject_defs.rs` | shared `com.atproto.admin.defs` response view types for the two subject-status routes (Functional Core, no handler) |
 | `refresh_session.rs` | `POST /xrpc/com.atproto.server.refreshSession` |
 | `request_password_reset.rs` | `POST /xrpc/com.atproto.server.requestPasswordReset` — mint + email a reset token; always 200 to prevent enumeration |

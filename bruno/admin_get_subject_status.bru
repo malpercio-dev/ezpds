@@ -16,26 +16,30 @@ auth:bearer {
 
 params:query {
   did: {{did}}
+  ~blob: {{cid}}
 }
 
 vars:pre-request {
   did: did:plc:example
+  cid: bafkreiexample
 }
 
 docs {
   # GET /xrpc/com.atproto.admin.getSubjectStatus
 
-  Report an account's current takedown status. Admin-authed: the master token
+  Report whether an account, or one of its blobs, is taken down. Admin-authed: the master token
   (shown here) **or** an active operator companion-app device's signed request.
 
   Query:
-  - `did` — the subject account. Only the `com.atproto.admin.defs#repoRef`
-    subject kind (account-level) is supported.
+  - `did` — the subject account.
+  - `blob` — optional CID of one of its blobs, to report on the blob instead.
+    Record subjects (`uri`) are not supported.
 
   Response:
-  - `subject` — `{$type: "com.atproto.admin.defs#repoRef", did}`.
-  - `takedown` — `{applied}`, `true` only when the account is currently taken
+  - `subject` — `{$type: "com.atproto.admin.defs#repoRef", did}`, or
+    `{$type: "com.atproto.admin.defs#repoBlobRef", did, cid}` with `blob`.
+  - `takedown` — `{applied}`. For an account, `true` only when it is currently taken
     down (not merely suspended or deactivated).
 
-  A non-existent DID is a 404; an invalid DID is a 400.
+  A non-existent DID, or a blob the account doesn't hold, is a 404; an invalid DID is a 400.
 }

@@ -6,15 +6,27 @@
 // imported by the handlers that use it, so the two handlers can't drift out of sync on these
 // shapes without one importing from the other.
 
-use serde::Serialize;
+use common::Did;
+use serde::{Deserialize, Serialize};
 
-/// `com.atproto.admin.defs#repoRef` — the only subject type ezpds's admin endpoints accept.
-/// Account-level only: ezpds does not model record- or blob-level takedown.
-#[derive(Serialize)]
-pub(super) struct RepoRefView {
-    #[serde(rename = "$type")]
-    pub(super) type_: &'static str,
-    pub(super) did: String,
+/// The subjects ezpds can take down, tagged by `$type`: an account, or one of its blobs.
+/// Record-level takedown (`com.atproto.repo.strongRef`) is not modelled.
+///
+/// Unknown fields are rejected rather than ignored: they mean the caller sent something other
+/// than the subject its `$type` names.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "$type", deny_unknown_fields)]
+pub(super) enum AdminSubject {
+    #[serde(rename = "com.atproto.admin.defs#repoRef")]
+    Repo { did: Did },
+    #[serde(rename = "com.atproto.admin.defs#repoBlobRef")]
+    Blob {
+        did: Did,
+        cid: String,
+        /// The record the blob was reported in. Echoed back, never stored.
+        #[serde(rename = "recordUri", default, skip_serializing_if = "Option::is_none")]
+        record_uri: Option<String>,
+    },
 }
 
 /// `com.atproto.admin.defs#statusAttr`.

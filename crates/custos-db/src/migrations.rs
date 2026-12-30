@@ -374,4 +374,8 @@ pub(super) static MIGRATIONS: &[Migration] = &[
         version: 88,
         sql: include_str!("migrations/V088__oauth_consent_cards.sql"),
     },
+    Migration {
+        version: 89,
+        sql: include_str!("migrations/V089__blob_takedowns.sql"),
+    },
 ];

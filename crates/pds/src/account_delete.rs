@@ -83,6 +83,7 @@ const DELETE_BY_DID: &[&str] = &[
     "DELETE FROM did_documents WHERE did = ?",
     "DELETE FROM reserved_signing_keys WHERE did = ?",
     "DELETE FROM reserved_kem_keys WHERE did = ?",
+    "DELETE FROM blob_takedowns WHERE account_did = ?",
 ];
 
 /// The account's ownership rows in the content-addressed repo block store.

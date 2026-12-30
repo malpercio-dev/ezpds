@@ -33,13 +33,14 @@ vars:pre-request {
 docs {
   # POST /xrpc/com.atproto.admin.updateSubjectStatus
 
-  Apply or clear an account-level takedown. Admin-authed: the master token (shown
+  Apply or clear a takedown on an account or on one of its blobs. Admin-authed: the master token (shown
   here) **or** an active operator companion-app device's signed request.
 
   Request:
-  - `subject` — `com.atproto.admin.defs#repoRef` (`{$type, did}`). Record- and
-    blob-level subjects are not supported; ezpds only tracks lifecycle state
-    per-account.
+  - `subject` — an account, `com.atproto.admin.defs#repoRef` (`{$type, did}`), or
+    one of its blobs, `com.atproto.admin.defs#repoBlobRef`
+    (`{$type, did, cid, recordUri?}`; `recordUri` is echoed, not stored). Record
+    subjects (`com.atproto.repo.strongRef`) are not supported.
   - `takedown` — `com.atproto.admin.defs#statusAttr` (`{applied}`). Required; `ref`
     is accepted for lexicon conformance but not persisted (no storage column).
     `deactivated` is intentionally unsupported here — self-service deactivation
@@ -56,4 +57,11 @@ docs {
   does not necessarily mean the account is active again. Idempotent: re-applying
   (or re-clearing) an already-applied (or already-clear) takedown is a 200 no-op
   that emits nothing. An unknown DID is a 404.
+
+  A taken-down blob reads as "blob not found" from `sync.getBlob` and
+  `space.getBlob`, for this account only: another account holding the same bytes
+  keeps serving them. `listBlobs` still names the CID. The takedown survives garbage
+  collection and re-upload, and ends only when it is cleared or the account is
+  deleted. It emits no firehose event and cannot recall copies already cached
+  downstream. A blob the account doesn't hold is a 404.
 }
