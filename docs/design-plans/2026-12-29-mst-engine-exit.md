@@ -1,7 +1,8 @@
 # MST engine exit: atproto-repo evaluation
 
-Status: draft for review, 2026-12-29. Design plan for MM-521, the S4 "MST exit" in
-[v2 in place](2026-09-06-v2-in-place.md) §3.8. No engine code changes with this document.
+Status: accepted 2026-12-30, slice A1 in progress. Design plan for MM-521, the S4 "MST exit" in
+[v2 in place](2026-09-06-v2-in-place.md) §3.8. Jake chose the bump over the migration;
+[ADR-0046](../architecture/decisions/0046-upstream-atrium-repo-over-fork.md) records it.
 
 ## Recommendation
 
@@ -9,7 +10,7 @@ Status: draft for review, 2026-12-29. Design plan for MM-521, the S4 "MST exit" 
 
 atproto-repo passes every technical test the issue set: it runs over our SQLite block store,
 `getRepo` can keep streaming, and commit, MST and CAR bytes are identical. What changed is the
-reason for leaving. The issue and [ADR-0034](../architecture/decisions/0034-vendored-atrium-repo-mst-patch.md)
+reason for leaving. The issue and the now superseded [ADR-0034](../architecture/decisions/0034-vendored-atrium-repo-mst-patch.md)
 assumed atrium-repo was unmaintained and would never fix its split bug. It has since released
 0.2.0 (2026-10-27) and 0.3.0 (2026-12-16). Version 0.3.0 contains the split fix and hardens MST and
 CAR parsing against hostile input.
@@ -156,7 +157,7 @@ Each slice is one PR.
 
 | Slice | Contents | Size |
 |---|---|---|
-| **A1. Bump and delete the fork** | `atrium-repo` 0.3.0 and `atrium-api` 0.27. Remove `vendor/atrium-repo-patch`, its `[patch.crates-io]` entry and workspace exclude. New ADR superseding ADR-0034. Update the ADR index, threat model, AGENTS.md, v2 plan §3.8 and the gate test's header. Changelog fragment. | ~150 lines by hand, ~2,700 vendored source lines deleted |
+| **A1. Bump and delete the fork** | `atrium-repo` 0.3.0 and `atrium-api` 0.27. Remove `vendor/atrium-repo-patch`, its `[patch.crates-io]` entry and workspace exclude. New ADR, so ADR-0034 becomes superseded. Update the ADR index, threat model, AGENTS.md, v2 plan §3.8 and the gate test's header. Changelog fragment. | ~150 lines by hand, ~2,700 vendored source lines deleted |
 | **A2. Stress harness** | Extend `mst_split_gate.rs`: thousands of random operations per tree, the root must not depend on insertion order, and CAR round trips. Runs in the normal test lane. | ~150 lines, tests only |
 | **A3. Live check** | On staging: a full `getRepo`, a `since` export, and a firehose read through a relay, before and after A1. Record the result on MM-521. | No code |
 
@@ -192,7 +193,7 @@ Until it lands we would still be carrying the fork, so A1 is worth doing first e
 
 ## Decisions for Jake
 
-1. **Which exit?** Recommended: take the atrium-repo 0.3.0 bump and drop the migration. The
+1. **Which exit?** *Decided 2026-12-30: the bump, and drop the migration.* Recommended: take the atrium-repo 0.3.0 bump and drop the migration. The
    alternatives are to bump now and still migrate later, or to migrate now. This reverses the
    2026-09-06 decision recorded in the v2 plan, so it is yours to make.
 2. **What would reopen the question?** Recommended: any new MST correctness bug that upstream
