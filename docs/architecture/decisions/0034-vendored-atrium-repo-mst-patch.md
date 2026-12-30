@@ -1,6 +1,6 @@
 # ADR-0034: Vendored atrium-repo patch for the MST split data-loss bug
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0046
 - **Date:** 2026-08-27
 - **Deciders:** malpercio
 - **Related:** [ADR-0014](0014-atrium-repo-for-repo-engine.md) (the adoption this

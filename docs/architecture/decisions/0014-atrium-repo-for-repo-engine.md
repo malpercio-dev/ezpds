@@ -3,8 +3,8 @@
 - **Status:** Accepted — the "young crate" risk in Consequences below
   materialized: `atrium-repo` 0.1.8's `split_subtree` silently drops records,
   which the interop gate could not catch (it pins reference-vector root CIDs, not
-  random insert sequences). Mitigated by vendoring a fix — see
-  [ADR-0034](0034-vendored-atrium-repo-mst-patch.md); the adoption decision
+  random insert sequences). Fixed upstream in 0.3.0 — see
+  [ADR-0046](0046-upstream-atrium-repo-over-fork.md); the adoption decision
   itself stands.
 - **Date:** 2026-07-05 (backfilled; decided 2026-06-22)
 - **Deciders:** ezpds maintainers

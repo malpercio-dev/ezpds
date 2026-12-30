@@ -1,16 +1,12 @@
-//! Gate for the vendored atrium-repo MST split patch (`vendor/atrium-repo-patch`).
+//! Gate against silent record loss when the MST splits.
 //!
-//! Upstream atrium-repo 0.1.8 `split_subtree` silently drops sibling entries when a
-//! higher-layer insert splits a multi-level subtree and one side of the deepest split
-//! is empty: the walk-back-up loop only re-attaches each parent level's orphaned
-//! entries to a side that already exists, so a `None` side discards them. Every key
-//! sorting on that side of the insertion point — records, whole collections — vanishes
-//! from the tree with no error, while the commit chain stays perfectly consistent.
-//! (Reported upstream as atrium-rs/atrium#343, unfixed as of 0.1.8.)
+//! atrium-repo before 0.3.0 dropped sibling entries when a higher-layer insert split a
+//! multi-level subtree and one side of the deepest split was empty. Every key sorting on
+//! that side of the insertion point (records, whole collections) vanished with no error,
+//! while the commit chain stayed consistent. ADR-0046 has the history.
 //!
-//! These tests pin the two minimal orphan shapes plus a randomized model check, and
-//! fail against an unpatched atrium-repo — so a future dependency bump that drops the
-//! `[patch.crates-io]` entry without an upstream fix cannot merge quietly.
+//! These tests pin the two minimal orphan shapes plus a randomized model check. They hold
+//! for any MST engine, so run them against every atrium-repo bump.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test code: a panic is the failure signal
 
 use atrium_repo::blockstore::MemoryBlockStore;
@@ -61,7 +57,7 @@ async fn insert_and_verify(keys: &[&str], expected_final_depth: usize) {
 ///
 /// Right-orphan shape: inserting the layer-2 key `e74` (which sorts after every key
 /// in the subtree it splits) makes the deepest split's right side empty, and
-/// unpatched code then drops `f9` and `g0` — the parent-level entries right of the
+/// the old code then dropped `f9` and `g0` — the parent-level entries right of the
 /// split. This is the exact mechanism that destroyed the
 /// `id.sifa.*`/`page.mooring.*`/`sh.tangled.*`/`site.standard.*` collections from a
 /// production repo on 2026-08-27.
@@ -83,8 +79,8 @@ async fn higher_layer_insert_keeps_right_siblings() {
 }
 
 /// Mirror image: inserting the layer-2 key `b2` (which sorts before every key in the
-/// subtree it splits) makes the deepest split's left side empty, and unpatched code
-/// drops `a0` and `b1` — the parent-level entries left of the split.
+/// subtree it splits) makes the deepest split's left side empty, and the old code
+/// dropped `a0` and `b1` — the parent-level entries left of the split.
 #[tokio::test]
 async fn higher_layer_insert_keeps_left_siblings() {
     insert_and_verify(
@@ -101,9 +97,9 @@ async fn higher_layer_insert_keeps_left_siblings() {
 }
 
 /// Randomized add/delete sequences checked against a `BTreeSet` model after every
-/// operation. Upstream reports ~24% of random 20-insert sequences lose data on 0.1.8,
-/// so this fails fast unpatched; with the patch it doubles as a tripwire for any other
-/// latent restructuring bug in add/delete/merge. Seeded xorshift, fully deterministic.
+/// operation. About 24% of random 20-insert sequences lost data on 0.1.8, so a regression
+/// fails fast; it doubles as a tripwire for any other latent restructuring bug in
+/// add/delete/merge. Seeded xorshift, fully deterministic.
 #[tokio::test]
 async fn randomized_ops_match_model() {
     for seed in 0u64..40 {

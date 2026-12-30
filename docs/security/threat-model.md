@@ -149,8 +149,8 @@ garbage collection cannot delete a blob a repo still points to — the fix for
 the 2026-07-25 incident this code's `temp_until`-gating enforces. Separately,
 atrium-repo 0.1.8's MST `split_subtree` bug silently dropped sibling subtrees
 on a high-layer insert ([2026-08-27 incident](../2026-08-27-mst-data-loss-incident.md));
-the fix is vendored and gated by `crates/repo-engine/tests/mst_split_gate.rs`
-([ADR-0034](../architecture/decisions/0034-vendored-atrium-repo-mst-patch.md)).
+atrium-repo 0.3.0 has the fix, gated by `crates/repo-engine/tests/mst_split_gate.rs`
+([ADR-0046](../architecture/decisions/0046-upstream-atrium-repo-over-fork.md)).
 
 ### Push-notification confidentiality
 
@@ -193,7 +193,7 @@ compiler confines `verify_space_credential` (private to `auth::space`) and
 weekly on a schedule; accepted advisories and their rationale live in
 [`.cargo/audit.toml`](../../.cargo/audit.toml). `cargo deny` (policy in
 [`deny.toml`](../../deny.toml)) is the separate license + duplicate-major-version
-+ allowed-source gate — `just deny`. The vendored `atrium-repo` MST patch is
++ allowed-source gate — `just deny`. The `atrium-repo` MST split fix is
 guarded by its own gate test (above); GitHub Actions steps are pinned to a
 commit SHA (`.github/workflows/ci.yml`), not a floating tag.
 

@@ -4,7 +4,8 @@
 production. No client deleted them: a routine single-record write corrupted the
 repository's Merkle Search Tree. This page records what happened, how it was traced,
 and how the records were recovered, so the next silent-loss report starts from a
-procedure instead of a blank page. The fix is [ADR-0034](architecture/decisions/0034-vendored-atrium-repo-mst-patch.md).
+procedure instead of a blank page. The fix was a vendored
+patch, since replaced by atrium-repo 0.3.0 ([ADR-0046](architecture/decisions/0046-upstream-atrium-repo-over-fork.md)).
 
 ## What happened
 
