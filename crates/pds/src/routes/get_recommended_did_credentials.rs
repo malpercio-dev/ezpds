@@ -9,6 +9,10 @@
 //! The same set the reference recommends: the earlier `atproto_space` / `atproto_space_host`
 //! entries are gone, so a migration op built from this drops them.
 //!
+//! `rotationKeys` is absent for a `did:web` account: its document has no such field, so a client
+//! copying the response into `did.json` would publish a key that means nothing. For `did:plc` it
+//! is always present, and Obsign refuses a migration destination that recommends none.
+//!
 //! Consumed by migrating wallets/clients — which fetch these from the destination PDS and fold
 //! them into the operation they then sign, putting their own device key ahead of the
 //! recommended rotation key — and by standard migration tooling (ADR-0002).
@@ -27,7 +31,8 @@ use custos_db::repo_keys::get_signing_key_by_did;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecommendedDidCredentials {
-    rotation_keys: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rotation_keys: Option<Vec<String>>,
     also_known_as: Vec<String>,
     verification_methods: BTreeMap<String, String>,
     services: BTreeMap<String, RecommendedService>,
@@ -46,8 +51,8 @@ pub async fn get_recommended_did_credentials(
 ) -> Result<Json<RecommendedDidCredentials>, ApiError> {
     let did = &user.did;
 
-    // The account's PDS-held signing key is both its `#atproto` verification method and the
-    // rotation key this PDS can sign operations with — so it is what we recommend for both.
+    // The account's PDS-held signing key is both its `#atproto` verification method and, for a
+    // `did:plc`, the rotation key this PDS can sign operations with — so we recommend it for both.
     let signing_key = get_signing_key_by_did(&state.db, did)
         .await
         .map_err(|e| {
@@ -91,7 +96,7 @@ pub async fn get_recommended_did_credentials(
     );
 
     Ok(Json(RecommendedDidCredentials {
-        rotation_keys: vec![signing_key.key_id],
+        rotation_keys: (!did.starts_with("did:web:")).then(|| vec![signing_key.key_id]),
         also_known_as,
         verification_methods,
         services,
@@ -133,7 +138,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let json = body_json(response).await;
 
-        assert_eq!(json["rotationKeys"][0], key_id);
+        assert_eq!(json["rotationKeys"], serde_json::json!([key_id]));
         assert_eq!(json["verificationMethods"]["atproto"], key_id);
         assert_eq!(json["alsoKnownAs"][0], "at://alice.example.com");
         assert_eq!(
@@ -162,6 +167,25 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["atproto_pds"]
         );
+    }
+
+    #[tokio::test]
+    async fn did_web_response_omits_rotation_keys() {
+        let state = test_state().await;
+        let did = "did:web:alice.example.com";
+        let key_id = seed_account_with_signing_key(&state.db, did, "alice.example.com").await;
+        let jwt = access_jwt(&[0x42u8; 32], did);
+
+        let response = app(state).oneshot(get_req(Some(&jwt))).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let json = body_json(response).await;
+
+        // Absent, not null or empty; the other fields are what the operator publishes.
+        assert_eq!(
+            json.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["alsoKnownAs", "services", "verificationMethods"]
+        );
+        assert_eq!(json["verificationMethods"]["atproto"], key_id);
     }
 
     #[tokio::test]
