@@ -607,7 +607,7 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let r = app.oneshot(get_k2).await.unwrap();
-        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body_json(r).await["error"], "RecordNotFound");
     }
 
     #[tokio::test]
@@ -650,7 +650,7 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let r = app.oneshot(get_k2).await.unwrap();
-        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body_json(r).await["error"], "RecordNotFound");
     }
 
     /// An `#update` op on an absent key is an upsert that *creates* the key while staying

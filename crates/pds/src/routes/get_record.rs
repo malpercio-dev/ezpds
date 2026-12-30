@@ -109,14 +109,14 @@ pub async fn get_record(
         .map(|c| c.to_string());
 
     let Some(cid) = current_cid else {
-        return Err(ApiError::new(ErrorCode::NotFound, "record not found"));
+        return Err(ApiError::new(ErrorCode::RecordNotFound, "record not found"));
     };
 
     // A pinned `cid` selects a version of the record. We retain (and can verify as bound to this
     // key) only the current one, so any other version is not-found — superseded versions are
     // reclaimed by post-commit GC and we keep no version index.
     if requested_cid.is_some_and(|requested| requested != cid) {
-        return Err(ApiError::new(ErrorCode::NotFound, "record not found"));
+        return Err(ApiError::new(ErrorCode::RecordNotFound, "record not found"));
     }
 
     // Read the record (the stored ATProto data model is mapped back to JSON:
@@ -127,7 +127,7 @@ pub async fn get_record(
             tracing::error!(error = %e, did = %did, key = %mst_key, "failed to get record");
             ApiError::new(ErrorCode::InternalError, "failed to get record")
         })?
-        .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "record not found"))?;
+        .ok_or_else(|| ApiError::new(ErrorCode::RecordNotFound, "record not found"))?;
 
     Ok((
         StatusCode::OK,
@@ -148,10 +148,10 @@ mod tests {
     use serde_json::json;
     use tower::ServiceExt;
 
-    use crate::routes::test_utils::{access_jwt, setup_account_with_repo};
+    use crate::routes::test_utils::{access_jwt, body_json, setup_account_with_repo};
 
     #[tokio::test]
-    async fn get_record_nonexistent_returns_404() {
+    async fn get_record_nonexistent_returns_record_not_found() {
         let (state, did) = setup_account_with_repo().await;
         let app = crate::app::app(state);
 
@@ -164,7 +164,9 @@ mod tests {
             .unwrap();
 
         let response = app.oneshot(request).await.unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        // Clients read this name, not the status, as "no such record".
+        assert_eq!(body_json(response).await["error"], "RecordNotFound");
     }
 
     #[tokio::test]
@@ -498,7 +500,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_record_superseded_cid_is_gced_and_returns_404() {
+    async fn get_record_superseded_cid_is_gced_and_returns_record_not_found() {
         // Overwriting a record makes the prior CID non-current (and post-commit GC reclaims its
         // block). Pinning that superseded CID therefore returns not-found — the current-version
         // -only contract, and exactly how the wider network behaves.
@@ -516,8 +518,9 @@ mod tests {
         assert_ne!(v1_cid, v2_cid);
 
         // The superseded version was garbage-collected → not found.
-        let (status, _) = get(&app, &did, "hist", Some(&v1_cid)).await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, body) = get(&app, &did, "hist", Some(&v1_cid)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"], "RecordNotFound");
 
         // The current version is still served, with and without an explicit CID.
         let (status, body) = get(&app, &did, "hist", None).await;
@@ -527,7 +530,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_record_noncurrent_cid_returns_404_even_if_block_present() {
+    async fn get_record_noncurrent_cid_returns_record_not_found_even_if_block_present() {
         // Current-version-only contract: we only serve the version the MST currently points to.
         // Even a record block that is still physically present in this repo's store is *not*
         // served when its CID isn't the current one — we keep no version index and never
@@ -554,14 +557,15 @@ mod tests {
             .to_string();
 
         // Pinning that non-current CID is not-found, even though the block is present.
-        let (status, _) = get(&app, &did, "ver", Some(&other_cid)).await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, body) = get(&app, &did, "ver", Some(&other_cid)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"], "RecordNotFound");
     }
 
     #[tokio::test]
     async fn get_record_empty_cid_returns_current() {
         // A bare `?cid=` (empty value) deserializes to Some("") — it must be treated as "no
-        // version pinned" and return the current record, not 404.
+        // version pinned" and return the current record, not `RecordNotFound`.
         let (state, did) = setup_account_with_repo().await;
         let token = access_jwt(&state.jwt_secret, &did);
         let app = crate::app::app(state);
@@ -577,7 +581,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_record_unknown_cid_returns_404() {
+    async fn get_record_unknown_cid_returns_record_not_found() {
         let (state, did) = setup_account_with_repo().await;
         let token = access_jwt(&state.jwt_secret, &did);
         let app = crate::app::app(state);
@@ -587,7 +591,8 @@ mod tests {
 
         // A well-formed CID that isn't the current record's CID → not found.
         let bogus = "bafyreie5cvv4h45feadgeuwhbcutmh6t2ceseocckahdoe6uat64zmz454";
-        let (status, _) = get(&app, &did, "unknown", Some(bogus)).await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, body) = get(&app, &did, "unknown", Some(bogus)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"], "RecordNotFound");
     }
 }
