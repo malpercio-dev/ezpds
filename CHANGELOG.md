@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Changes are collected in `changelog.d/` during development and inserted here when
 `just set-version` prepares a release. There is intentionally no `Unreleased` section.
 
+## [0.22.1] - 2026-12-29
+
+### Changed
+
+- The PDS now uses upstream atrium-repo 0.3.0 for repositories, in place of a patched copy. The new version is stricter about malformed repository data. Stored repositories need no migration.
+
+
+### Fixed
+
+- `com.atproto.repo.getRecord` now answers a missing record with the lexicon's `RecordNotFound` error (status 400) instead of `NotFound` (404), so clients that check for a record before creating it no longer stop.
+
+
+### Security
+
+- Obsign now shows when an agent registered before you approve it, and warns you to approve only an agent you started yourself when the account host can't tell who runs the agent.
+
+
 ## [0.22.0] - 2026-12-29
 
 ### Added
