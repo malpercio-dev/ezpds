@@ -103,6 +103,9 @@ pub struct AgentClaimPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
     pub scopes: Vec<String>,
+    /// When the agent registered. Absent from a server that predates the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_at: Option<String>,
     pub user_code_expires_at: String,
     /// The handle an `anonymous` agent proposed for an account of its own. Present only when
     /// it asked; the approval screen offers it as an editable default, never a commitment.
@@ -783,6 +786,30 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::CodeNotFound));
+    }
+
+    #[tokio::test]
+    async fn preview_accepts_a_server_that_omits_registered_at() {
+        let body = serde_json::json!({
+            "registrationId": "reg_1",
+            "registrationType": "anonymous",
+            "scopes": ["atproto"],
+            "userCodeExpiresAt": "2026-01-01T00:10:00.000Z"
+        });
+        let mut with_time = body.clone();
+        with_time["registeredAt"] = "2026-01-01T00:00:00.000Z".into();
+
+        for (body, expected) in [(body, None), (with_time, Some("2026-01-01T00:00:00.000Z"))] {
+            let server = MockServer::start();
+            server.mock(|when, then| {
+                when.method(POST).path("/v1/agents/claim-preview");
+                then.status(200).json_body(body);
+            });
+            let preview = preview_agent_claim(&bearer_client(&server), "123456")
+                .await
+                .unwrap();
+            assert_eq!(preview.registered_at.as_deref(), expected);
+        }
     }
 
     #[tokio::test]

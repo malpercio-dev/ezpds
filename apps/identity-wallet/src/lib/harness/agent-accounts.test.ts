@@ -66,6 +66,7 @@ describe('cooperative child mint', () => {
 
     expect(preview.registrationType).toBe('anonymous');
     expect(preview.handleHint).toBe('scribe.harness.pds.local');
+    expect(Date.parse(preview.registeredAt!)).toBeLessThan(Date.now());
     // The plain arm is unchanged — the fork is reachable only for an anonymous registration.
     const plain = registry.preview_agent_claim({ userCode: '4QX9TX' }) as AgentClaimPreview;
     expect(plain.registrationType).toBe('service_auth');

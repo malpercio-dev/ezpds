@@ -24,6 +24,26 @@
   gap: var(--space-lg);
 }
 
+/* Amber panel for a warning to read before approving: triangle icon, then the sentence. */
+.u-caution {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  margin: 0;
+  background: var(--color-warning-surface);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-lg);
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--text-label);
+  line-height: 1.45;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.u-caution svg {
+  color: var(--color-warning);
+  flex-shrink: 0;
+}
+
 /* Critical-tinted panel framing a blocking notice, centered text + action. */
 .u-notice {
   display: flex;

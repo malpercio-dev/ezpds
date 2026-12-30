@@ -417,6 +417,8 @@ pub struct ClaimPreviewResponse {
     /// The scopes confirmation would grant — the operator's *current* granted-scope profile,
     /// canonicalized exactly as the confirm endpoint will store it.
     scopes: Vec<String>,
+    /// When the agent registered, so the owner can check it against when they started it.
+    registered_at: String,
     user_code_expires_at: String,
     /// The handle an `anonymous` agent proposed for a child account of its own (V071). Present
     /// only when the agent asked; the screen offers it as an editable default, never a commitment.
@@ -478,6 +480,7 @@ pub async fn claim_preview(
         issuer: identity.issuer,
         subject: identity.subject,
         scopes,
+        registered_at: rfc3339(&identity.created_at),
         user_code_expires_at: rfc3339(&attempt.user_code_expires_at),
         handle_hint: identity.handle_hint,
     }))

@@ -76,6 +76,8 @@ export type AgentClaimPreview = {
   issuer?: string;
   subject?: string;
   scopes: string[];
+  /** When the agent registered. Absent from an older host. */
+  registeredAt?: string;
   userCodeExpiresAt: string;
   /**
    * The handle an `anonymous` agent proposed for an account of its own. Present only when it
