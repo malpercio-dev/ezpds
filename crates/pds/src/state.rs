@@ -27,6 +27,9 @@ pub struct AppState {
     /// post-commit GC) so one request's GC can never delete a concurrent same-repo write's
     /// freshly written blocks. Shared via Arc; see [`crate::record_write::RepoWriteLocks`].
     pub repo_write_locks: Arc<crate::record_write::RepoWriteLocks>,
+    /// Per-DID leases that make block GC skip a repo while `getRepo` streams it. Shared via Arc;
+    /// see [`crate::export_lease`].
+    pub export_leases: Arc<crate::export_lease::ExportLeases>,
 }
 
 impl AppState {
@@ -66,6 +69,7 @@ impl AppState {
             notify_sender: None,
             email: Arc::new(crate::email::LogEmailSender),
             repo_write_locks: Arc::new(crate::record_write::RepoWriteLocks::new()),
+            export_leases: Arc::default(),
             core,
         }
     }

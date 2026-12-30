@@ -14,6 +14,7 @@ mod capabilities;
 mod data_volume;
 mod db;
 mod email;
+mod export_lease;
 mod iroh_tunnel;
 mod label_state;
 mod labeler_watch;
@@ -634,6 +635,7 @@ async fn run() -> anyhow::Result<()> {
         notify_sender: None,
         email,
         repo_write_locks: Arc::new(record_write::RepoWriteLocks::new()),
+        export_leases: Arc::default(),
     };
     if let Some(sender) = notify_sender {
         state.set_notify_sender(sender);

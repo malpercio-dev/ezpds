@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use crate::app::AppState;
+use crate::export_lease::ExportLease;
 use common::{ApiError, ErrorCode};
 use custos_core::lexicon::LexiconParams;
 use custos_db::blocks::SqliteBlockStore;
@@ -40,6 +41,9 @@ pub async fn get_repo(
     LexiconParams(params): LexiconParams<GetRepoParams>,
 ) -> Result<Response, ApiError> {
     let did = &params.did;
+
+    // Taken before the root is read, so every block reachable from that root outlives the export.
+    let lease = state.export_leases.acquire(did).await;
 
     // Look up the repo root CID from the accounts table.
     let root_cid_str = custos_db::accounts::get_repo_root_cid(&state.db, did)
@@ -112,16 +116,29 @@ pub async fn get_repo(
         }
     };
 
-    Ok(stream_car_response(state, did.to_string(), root_cid, cids))
+    Ok(stream_car_response(
+        state,
+        did.to_string(),
+        root_cid,
+        cids,
+        lease,
+    ))
 }
 
 /// Build a streaming `application/vnd.ipld.car` response: the CARv1 header followed by one
 /// length-prefixed frame per CID, each block's bytes read from the store as the frame is emitted.
 ///
-/// Bounds memory to a single block at a time. If a block is missing when its turn comes — a
-/// concurrent GC reclaimed it mid-stream — the stream ends with an error frame rather than
-/// silently emitting a truncated, internally-inconsistent CAR.
-fn stream_car_response(state: AppState, did: String, root: Cid, cids: Vec<Cid>) -> Response {
+/// Bounds memory to a single block at a time. `lease` keeps GC off the listed blocks and lives in
+/// the stream, so it ends when the body completes or the client disconnects. If a block is still
+/// missing when its turn comes (the lease outlived its bound, or the account was deleted), the
+/// stream ends with an error frame rather than silently emitting a truncated CAR.
+fn stream_car_response(
+    state: AppState,
+    did: String,
+    root: Cid,
+    cids: Vec<Cid>,
+    lease: ExportLease,
+) -> Response {
     // Deterministic, root-first order: many CARv1 parsers expect the declared root block first.
     let mut cids = cids;
     cids.sort_unstable_by_key(|c| (*c != root, *c));
@@ -133,6 +150,7 @@ fn stream_car_response(state: AppState, did: String, root: Cid, cids: Vec<Cid>) 
         cids: Vec<Cid>,
         next: usize,
         header_sent: bool,
+        _lease: ExportLease,
     }
 
     let init = CarStream {
@@ -142,6 +160,7 @@ fn stream_car_response(state: AppState, did: String, root: Cid, cids: Vec<Cid>) 
         cids,
         next: 0,
         header_sent: false,
+        _lease: lease,
     };
 
     let stream = futures_util::stream::unfold(init, |mut st| async move {
@@ -161,7 +180,7 @@ fn stream_car_response(state: AppState, did: String, root: Cid, cids: Vec<Cid>) 
                 Some((Ok(Bytes::from(frame)), st))
             }
             Ok(None) => {
-                tracing::warn!(did = %st.did, cid = %cid, "block missing mid-export (concurrent GC?)");
+                tracing::warn!(did = %st.did, cid = %cid, "block missing mid-export");
                 st.next = st.cids.len(); // stop after this error frame
                 let err = std::io::Error::new(
                     std::io::ErrorKind::NotFound,
@@ -621,6 +640,107 @@ mod tests {
                 .is_err(),
             "no non-root block at the current rev should be in a since=current CAR"
         );
+    }
+
+    // ── writes during an export ─────────────────────────────────────────────────────
+
+    async fn root_of(state: &AppState, did: &str) -> Cid {
+        let root = custos_db::accounts::get_repo_root_cid(&state.db, did).await;
+        Cid::try_from(root.unwrap().unwrap().as_str()).unwrap()
+    }
+
+    async fn owned_blocks(state: &AppState, did: &str) -> std::collections::BTreeSet<String> {
+        sqlx::query_scalar("SELECT cid FROM block_owners WHERE account_did = ?")
+            .bind(did)
+            .fetch_all(&state.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect()
+    }
+
+    /// Start an export, supersede its root with a write before any of the body is read, then
+    /// drain it. Every block the export listed must arrive, and once it is over the next write
+    /// must reclaim what GC skipped.
+    async fn write_during_export(incremental: bool) {
+        use atrium_repo::blockstore::CarStore;
+        use repo_engine::{collect_reachable_cids, AsyncBlockStoreRead};
+
+        let (state, did) = setup_revtagged_account().await;
+        let token = access_jwt(&state.jwt_secret, &did);
+        let app = crate::app::app(state.clone());
+        assert_eq!(put_post(&app, &token, &did, "rec1").await, StatusCode::OK);
+        let since = rev_of(&state, &did).await;
+        assert_eq!(put_post(&app, &token, &did, "rec2").await, StatusCode::OK);
+
+        let start_root = root_of(&state, &did).await;
+        let mut query = format!("did={did}");
+        let expected: Vec<Cid> = if incremental {
+            query.push_str(&format!("&since={since}"));
+            custos_db::blocks::list_block_cids_since(&state.db, &did, &since)
+                .await
+                .unwrap()
+                .iter()
+                .map(|c| Cid::try_from(c.as_str()).unwrap())
+                .collect()
+        } else {
+            let mut store = SqliteBlockStore::new(state.db.clone(), did.clone());
+            collect_reachable_cids(&mut store, start_root)
+                .await
+                .unwrap()
+        };
+        assert!(expected.len() > 1);
+
+        let response = get_repo_from(&app, "203.0.113.1", &query).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(put_post(&app, &token, &did, "rec3").await, StatusCode::OK);
+        assert_ne!(root_of(&state, &did).await, start_root);
+
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("a write during the export must not cut it off");
+        let mut car = CarStore::open(std::io::Cursor::new(body.as_ref()))
+            .await
+            .unwrap();
+        assert_eq!(car.roots().collect::<Vec<_>>(), vec![start_root]);
+        for cid in &expected {
+            car.read_block_into(*cid, &mut Vec::new())
+                .await
+                .expect("every block of the export's own root must be in the CAR");
+        }
+
+        assert!(owned_blocks(&state, &did)
+            .await
+            .contains(&start_root.to_string()));
+        assert_eq!(put_post(&app, &token, &did, "rec4").await, StatusCode::OK);
+        let head = root_of(&state, &did).await;
+        let mut store = SqliteBlockStore::new(state.db.clone(), did.clone());
+        let reachable = collect_reachable_cids(&mut store, head).await.unwrap();
+        assert_eq!(
+            owned_blocks(&state, &did).await,
+            reachable.iter().map(Cid::to_string).collect(),
+            "the write after the export must reclaim every skipped block"
+        );
+    }
+
+    #[tokio::test]
+    async fn write_during_full_export_leaves_it_complete() {
+        write_during_export(false).await;
+    }
+
+    #[tokio::test]
+    async fn write_during_since_export_leaves_it_complete() {
+        write_during_export(true).await;
+    }
+
+    #[tokio::test]
+    async fn abandoned_export_releases_its_lease() {
+        let (state, did) = setup_revtagged_account().await;
+        let app = crate::app::app(state.clone());
+        let response = get_repo_from(&app, "203.0.113.1", &format!("did={did}")).await;
+        assert!(state.export_leases.try_collect(&did).await.is_none());
+        drop(response);
+        assert!(state.export_leases.try_collect(&did).await.is_some());
     }
 
     // ── full-export cooldown ────────────────────────────────────────────────────────
