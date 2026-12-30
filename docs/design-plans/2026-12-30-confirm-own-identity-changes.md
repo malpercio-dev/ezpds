@@ -103,7 +103,7 @@ For a handle, confirming early costs little: the user can change it back in Obsi
 For the middle row, waiting is the protection. For three days the alarm keeps returning and undo stays
 the only action, so nobody can be talked into waving it away while undoing is still one step. Someone
 who really did move hosts with another tool sees the alarm for up to three days, once. That is the main
-cost of this design, and the main thing to decide (see below).
+cost of this design, and it was accepted (see [Decided](#decided)).
 
 ### Where it lives
 
@@ -188,12 +188,12 @@ Property 4 reads the phone's clock, as the override's window check does now.
 - **Let every change be confirmed at once, with more friction.** Simpler, but friction is what a
   convincing scam gets people through. A time limit isn't.
 
-## Decision for Jake
+## Decided
 
-**Should host and key changes wait out the 72 hours before they can be confirmed?** I recommend yes.
-The alternative is to allow it straight away with hold-to-confirm, which spares someone who moved hosts
-elsewhere up to three days of alarms, and gives a scammer a way to clear the alarm while undo still
-works. Nothing else here depends on the answer: it is one row of the table.
+**Host and key changes wait out the 72 hours before they can be confirmed** (Jake, 2026-12-30). The
+alternative was to allow it straight away with hold-to-confirm. That spares someone who moved hosts
+elsewhere up to three days of alarms, but gives a scammer a way to clear the alarm while undo still
+works.
 
 ## Slices, once agreed
 
