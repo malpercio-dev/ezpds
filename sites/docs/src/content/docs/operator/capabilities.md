@@ -128,6 +128,16 @@ separately by `agent_auth.granted_scopes`; narrowing it narrows every assertion
 minted afterwards. Raising it does not widen agents already claimed: each one
 gains the new scopes once its owner approves them in the wallet.
 
+**Why anonymous registration is off by default:** anyone who can reach your
+server can register an anonymous agent, get a claim code, and send that code to
+one of your account holders. If the account holder approves it, the sender gets
+access to their account, or an agent account of their own on your server. The
+wallet shows when the agent registered and warns people to approve only an agent
+they started themselves, but it can't tell them who is asking. Leave this off on
+a server you share with people you don't know well. The other two flows give the
+account holder more to go on: a `service_auth` request names the one account that
+can approve it, and a trusted issuer vouches for the agent.
+
 ### `walletConsent`
 
 An OAuth authorization can be approved in the identity wallet with a

@@ -1348,6 +1348,27 @@ async fn handle_hint_registered_anonymously_surfaces_in_claim_preview() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(preview["handleHint"], "scribe.example.com");
 
+    // The owner checks this against when they started the agent, so it must be the stored
+    // registration time, not the time of the claim or the preview.
+    let registered_at = chrono::Utc::now() - chrono::Duration::days(2);
+    sqlx::query("UPDATE agent_identities SET created_at = ? WHERE id = ?")
+        .bind(registered_at.format("%Y-%m-%d %H:%M:%S").to_string())
+        .bind(preview["registrationId"].as_str().unwrap())
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let (_s, preview) = post_json(
+        state.clone(),
+        "/v1/agents/claim-preview",
+        json!({ "userCode": user_code }),
+        Some(&owner_token(&state, owner)),
+    )
+    .await;
+    assert_eq!(
+        preview["registeredAt"],
+        registered_at.format("%Y-%m-%dT%H:%M:%S.000Z").to_string()
+    );
+
     // A hint that isn't handle-shaped is refused at registration rather than stored and rendered.
     let (bad_status, bad) = post_json(
         state.clone(),

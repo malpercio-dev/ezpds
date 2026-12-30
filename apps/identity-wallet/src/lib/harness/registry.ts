@@ -1388,6 +1388,7 @@ export function buildRegistry(state: WalletState): Registry {
           registrationId: `reg-${userCode}`,
           registrationType: 'anonymous',
           scopes: [...HARNESS_AGENT_SCOPES],
+          registeredAt: isoInHours(-0.05),
           userCodeExpiresAt: isoInHours(1),
           handleHint: 'scribe.harness.pds.local',
         };
@@ -1398,6 +1399,7 @@ export function buildRegistry(state: WalletState): Registry {
         issuer: 'did:web:agent.example',
         subject: state.identities[0]?.did,
         scopes: [...HARNESS_AGENT_SCOPES],
+        registeredAt: isoInHours(-0.05),
         userCodeExpiresAt: isoInHours(1),
       };
     },

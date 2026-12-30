@@ -11,6 +11,7 @@
   } from '$lib/ipc';
   import { authenticateBiometric } from '$lib/biometric';
   import { describeScopes } from '$lib/agent-scopes';
+  import { formatTimestamp } from '$lib/datetime';
   import { formatHandleRejection } from '$lib/claim-errors';
   import Button from '$lib/components/ui/Button.svelte';
   import TextField from '$lib/components/ui/TextField.svelte';
@@ -245,6 +246,30 @@
   });
 </script>
 
+<!-- Shown on every screen that leads to an approval, so the warning is there when it counts. -->
+{#snippet requestSummary(request: AgentClaimPreview)}
+  <div class="req-card">
+    <p class="req-kicker">Connection request</p>
+    <p class="req-type">{REGISTRATION_TYPE_LABELS[request.registrationType] ?? request.registrationType}</p>
+    {#if request.issuer || request.subject || request.registeredAt}
+      <dl class="req-meta">
+        {#if request.issuer}<dt>Issuer</dt><dd class="mono">{request.issuer}</dd>{/if}
+        {#if request.subject}<dt>Agent</dt><dd class="mono">{request.subject}</dd>{/if}
+        {#if request.registeredAt}<dt>Registered</dt><dd>{formatTimestamp(request.registeredAt)}</dd>{/if}
+      </dl>
+    {/if}
+  </div>
+  {#if request.registrationType === 'anonymous'}
+    <p class="u-caution">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.2 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.2a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+      <span>
+        <strong>Only approve an agent you started yourself.</strong> Your account host can’t tell who
+        runs this agent. If someone sent you this code, stop here: approving it would let them in.
+      </span>
+    </p>
+  {/if}
+{/snippet}
+
 <div class="screen u-screen-lg">
   <ScreenHeader title="Approve an agent" {onback} />
 
@@ -289,10 +314,7 @@
   {:else if phase === 'choose'}
     {#if preview}
       <div class="body">
-        <div class="req-card">
-          <p class="req-kicker">Connection request</p>
-          <p class="req-type">{REGISTRATION_TYPE_LABELS[preview.registrationType] ?? preview.registrationType}</p>
-        </div>
+        {@render requestSummary(preview)}
 
         <p class="lede u-body-copy">
           This agent registered on its own, so you can decide what it gets: a key to your identity,
@@ -334,6 +356,8 @@
     {/if}
   {:else if phase === 'handle' || phase === 'minting'}
     <div class="body">
+      {#if preview}{@render requestSummary(preview)}{/if}
+
       <p class="lede u-body-copy">
         The agent gets its own account on your account host — its own handle and its own record, separate
         from yours. Its recovery key is derived from your recovery seed, so this identity stays in
@@ -394,16 +418,7 @@
   {:else if phase === 'review' || phase === 'approving'}
     {#if preview}
       <div class="body">
-        <div class="req-card">
-          <p class="req-kicker">Connection request</p>
-          <p class="req-type">{REGISTRATION_TYPE_LABELS[preview.registrationType] ?? preview.registrationType}</p>
-          {#if preview.issuer || preview.subject}
-            <dl class="req-meta">
-              {#if preview.issuer}<dt>Issuer</dt><dd class="mono">{preview.issuer}</dd>{/if}
-              {#if preview.subject}<dt>Agent</dt><dd class="mono">{preview.subject}</dd>{/if}
-            </dl>
-          {/if}
-        </div>
+        {@render requestSummary(preview)}
 
         <p class="section-label" id="grant-list-label">If you approve, this agent can</p>
         <ul class="grants u-list-reset" aria-labelledby="grant-list-label">

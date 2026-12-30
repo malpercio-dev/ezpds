@@ -466,7 +466,7 @@
 
         {#if preview.connectorHost}
           <!-- Same words as the sign-in page's notice (custos-oauth `render_connector_notice`). -->
-          <p class="notice">
+          <p class="u-caution">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.2 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.2a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
             <span>
               <strong>This app connects through {preview.connectorHost}.</strong> Its access isn’t
@@ -876,25 +876,6 @@
     font-weight: var(--weight-semibold);
     color: var(--color-muted);
     margin: var(--space-xs) 0 0;
-  }
-
-  .notice {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-sm);
-    margin: 0;
-    background: var(--color-warning-surface);
-    border: 1px solid var(--color-warning);
-    border-radius: var(--radius-lg);
-    padding: var(--space-sm) var(--space-md);
-    font-size: var(--text-label);
-    line-height: 1.45;
-    color: var(--color-ink);
-    overflow-wrap: anywhere;
-  }
-  .notice svg {
-    color: var(--color-warning);
-    flex-shrink: 0;
   }
 
   .grant {
