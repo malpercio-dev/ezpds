@@ -69,6 +69,13 @@ The same facts are served at `GET /v1/admin/relay-status` and the re-invite at
   [Backups & restore](/operator/backups/).
 - **Availability** — users' clients reach your server to read and write. Health
   checks and restart policy are your safety net.
+- **Capacity** — the database, its write-ahead log, and every account's blobs
+  share one volume, and a full volume fails every write, logins included. It
+  can't clear itself once full, so keep an eye on the free space: the server
+  logs a warning while space is low, refuses new blob uploads once only a
+  reserve for the database is left, and reports the free and total bytes under
+  `dataVolume` in `GET /v1/admin/health`. Sizing guidance and the steps to
+  recover a full volume are in the repository's `docs/deploy.md`.
 - **You can't lock anyone in** — you hold the lowest-precedence rotation key;
   the user's device key (`rotationKeys[0]`) and their recovery key outrank it,
   so they can move their identity to another server whenever they choose. Design
