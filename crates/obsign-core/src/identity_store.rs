@@ -548,10 +548,15 @@ impl<'a> IdentityStore<'a> {
         self.get_text(did, &did_doc_account(did), "DID document")
     }
 
-    /// Store a PLC audit log for a managed identity, as opaque JSON.
+    /// Store a PLC audit log for a managed identity, as opaque JSON. For the PLC monitor alone:
+    /// anything else advances the log through `plc_monitor::absorb_log`, which classifies it.
     ///
     /// Returns `Err(IdentityNotFound)` if the DID is not registered.
-    pub fn store_plc_log(&self, did: &str, log_json: &str) -> Result<(), IdentityStoreError> {
+    pub(crate) fn store_plc_log(
+        &self,
+        did: &str,
+        log_json: &str,
+    ) -> Result<(), IdentityStoreError> {
         self.store_text(did, &plc_log_account(did), log_json)
     }
 

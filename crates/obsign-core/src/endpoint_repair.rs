@@ -369,7 +369,7 @@ pub async fn repair_hosting_endpoint(
     // 8. Best-effort cache refresh so the home card and the monitor see the wallet's
     //    own op as expected.
     if let Ok(updated) = core.pds_client().fetch_audit_log(did).await {
-        let _ = store.store_plc_log(did, &updated);
+        crate::plc_monitor::absorb_log(core, did, &updated, &[]);
     }
     if let Ok(resp) = core
         .pds_client()

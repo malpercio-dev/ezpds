@@ -499,6 +499,7 @@ async fn submit_handle_op(
     core: &crate::oauth::Core,
     did: &str,
     signed_op: &serde_json::Value,
+    new_handle: &str,
 ) -> Result<ClaimResult, HandleChangeError> {
     core.pds_client()
         .post_plc_operation(did, signed_op)
@@ -512,7 +513,25 @@ async fn submit_handle_op(
                 message: format!("plc.directory rejected the operation: {other}"),
             }),
         })?;
-    refresh_handle_cache(core, did).await
+    refresh_handle_cache(core, did, new_handle).await
+}
+
+/// The latest operation in `log_json` that did nothing but set `new_handle`. A host that holds
+/// a rotation key signs this itself during `updateHandle`, so the user asked for it.
+fn host_handle_change(log_json: &str, new_handle: &str) -> Option<String> {
+    let log = crypto::parse_audit_log(log_json).ok()?;
+    let live: Vec<_> = log.into_iter().filter(|entry| !entry.nullified).collect();
+    live.windows(2).rev().find_map(|pair| {
+        let before = latest_full_state(&pair[..1]).ok()?;
+        let after = latest_full_state(&pair[1..]).ok()?;
+        let only_the_handle = after.also_known_as
+            == compute_new_also_known_as(&before.also_known_as, new_handle)
+            && after.also_known_as != before.also_known_as
+            && after.rotation_keys == before.rotation_keys
+            && after.verification_methods == before.verification_methods
+            && after.services == before.services;
+        only_the_handle.then_some(after.prev_cid)
+    })
 }
 
 /// Re-fetch the PLC audit log + DID document from plc.directory and cache them,
@@ -522,6 +541,7 @@ async fn submit_handle_op(
 async fn refresh_handle_cache(
     core: &crate::oauth::Core,
     did: &str,
+    new_handle: &str,
 ) -> Result<ClaimResult, HandleChangeError> {
     let store = core.identities();
 
@@ -530,11 +550,10 @@ async fn refresh_handle_cache(
         .fetch_audit_log(did)
         .await
         .map_err(|e| SharedFailure::from_plc_fetch("failed to fetch updated audit log", e))?;
-    store
-        .store_plc_log(did, &updated_log)
-        .map_err(|e| HandleChangeError::SigningFailed {
-            message: format!("failed to cache updated PLC log: {e}"),
-        })?;
+    let expected: Vec<String> = host_handle_change(&updated_log, new_handle)
+        .into_iter()
+        .collect();
+    crate::plc_monitor::absorb_log(core, did, &updated_log, &expected);
 
     let did_doc = core
         .pds_client()
@@ -640,11 +659,11 @@ pub async fn change_handle(
     match build_handle_op(core, did, new_handle).await? {
         Some(signed) => {
             tracing::info!(did = %did, op_cid = %signed.op_cid, "submitting alsoKnownAs handle op");
-            submit_handle_op(core, did, &signed.signed_op).await
+            submit_handle_op(core, did, &signed.signed_op, new_handle).await
         }
         None => {
             tracing::info!(did = %did, "handle already current in DID doc; reconciling cache");
-            refresh_handle_cache(core, did).await
+            refresh_handle_cache(core, did, new_handle).await
         }
     }
 }
@@ -1200,5 +1219,43 @@ mod tests {
             json.get("recordValue").and_then(|v| v.as_str()),
             Some("did=did:plc:brand")
         );
+    }
+
+    // ── The PLC monitor's view of a handle change ──────────────────────────────
+
+    /// A host holding a rotation key signs the handle operation itself. The user asked for that
+    /// one, so it raises no alarm; anything else the host signed does.
+    #[tokio::test]
+    async fn only_the_requested_handle_is_expected_from_the_host() {
+        use crate::plc_history::{PlcHistory, PlcKey};
+        let core = &crate::test_support::core();
+        let did = "did:plc:hosthandle";
+        let (device, host) = (PlcKey::device(core, did), PlcKey::generate());
+        let mut history = PlcHistory::new(did);
+        history.push(&[&device, &host], "old.test", &device);
+        crate::plc_monitor::absorb_log(core, did, &history.json(), &[]);
+
+        let hostile = history.push(&[&device, &host], "evil.test", &host);
+        history.push(&[&device, &host], "new.test", &host);
+        let (_server, core) = history.serve(core);
+        refresh_handle_cache(&core, did, "new.test")
+            .await
+            .expect("refresh");
+
+        let alerts = core.identities().get_plc_alerts(did).unwrap().unwrap();
+        let alerts: Vec<serde_json::Value> = serde_json::from_str(&alerts).unwrap();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0]["cid"], hostile);
+    }
+
+    /// Setting the requested handle doesn't excuse a key change in the same operation.
+    #[test]
+    fn a_handle_change_that_moves_keys_is_not_expected() {
+        use crate::plc_history::{PlcHistory, PlcKey};
+        let (device, host) = (PlcKey::generate(), PlcKey::generate());
+        let mut history = PlcHistory::new("did:plc:movedkeys");
+        history.push(&[&device, &host], "old.test", &device);
+        history.push(&[&host, &device], "new.test", &host);
+        assert_eq!(host_handle_change(&history.json(), "new.test"), None);
     }
 }

@@ -403,11 +403,7 @@ pub async fn submit_recovery_override(
                 message: format!("Failed to fetch updated audit log: {e}"),
             })?;
 
-    store
-        .store_plc_log(did, &updated_log)
-        .map_err(|e| RecoveryError::SigningFailed {
-            message: format!("Failed to cache updated PLC log in Keychain: {e}"),
-        })?;
+    crate::plc_monitor::absorb_log(core, did, &updated_log, &[]);
 
     // 3. Re-fetch the DID document (it should now reflect the recovered state).
     // Fetch the PLC *data* document, not the W3C DID document: the per-identity

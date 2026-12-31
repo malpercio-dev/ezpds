@@ -523,7 +523,7 @@ pub async fn enroll_recovery_signing_key(
 
     // Best-effort cache refresh so the monitor sees the wallet's own op as expected.
     if let Ok(updated) = core.pds_client().fetch_audit_log(did).await {
-        let _ = store.store_plc_log(did, &updated);
+        crate::plc_monitor::absorb_log(core, did, &updated, &[]);
     }
 
     Ok(RecoveryEnrollment {

@@ -60,7 +60,13 @@ hostile operation goes straight into the cache and never raises an alarm.
 *Fix:* give those flows one shared refresh that classifies new entries before the cache advances. A
 flow may name the operations it expects. Only a completed claim or migration accepts a whole log.
 
-A related case, found by reading and not tested: a claim registers the identity before its log is
+*Built as:* `plc_monitor::absorb_log`. Two details differ from the plan above. Nothing accepts a whole
+log: with no cached log, history is accepted only up to the operation that first listed this device's
+key, and an identity whose log never listed it is left out of the sweep. And accepting the handle
+operation a host signs during **Change handle** moved here from slice 5, because classifying the log
+would otherwise have raised an alarm for it every time. A sweep that runs mid-flow still can.
+
+A related case, found by reading and since reproduced: a claim registers the identity before its log is
 cached. If a sweep runs in between, or the user abandons the claim there, the account's whole history
 can be flagged. The shared refresh should cover it by skipping identities whose claim hasn't finished.
 
@@ -199,7 +205,7 @@ works.
 
 | # | Slice | Rough size |
 |---|---|---|
-| 1 | Fix: classify new entries before any flow advances the cached log | ~250 lines |
+| 1 | Fix: classify new entries before any flow advances the cached log (built) | ~250 lines |
 | 2 | Fix: undo works on a claimed identity, and stops at the right operation | ~200 lines |
 | 3 | Core: change classification, confirmation record, confirm and withdraw commands | ~400 lines |
 | 4 | Screens: per-change copy, confirm step, "Changes you confirmed", harness scenarios | ~450 lines |
