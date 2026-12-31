@@ -55,7 +55,10 @@
 //! `SCREAMING_SNAKE_CASE`, `SweepTrigger` is lowercase; TypeScript counterparts must match.
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use crypto::{diff_audit_logs, parse_audit_log, verify_plc_operation, AuditEntry, DidKeyUri};
+use crypto::{
+    diff_audit_logs, parse_audit_log, verify_plc_operation, verify_plc_tombstone_op, AuditEntry,
+    DidKeyUri,
+};
 use serde::{Deserialize, Serialize};
 
 /// An unauthorized PLC operation detected by the monitor. Stored per identity while it
@@ -225,16 +228,35 @@ pub(crate) fn absorb_log(
     log_json: &str,
     expected: &[String],
 ) {
-    match classify_log(core, did, log_json, expected) {
-        // Notify now: the next sweep reports the change as standing, not new.
-        Ok(Some(changes)) if changes.iter().any(|c| c.is_new) => {
-            core.notify(PLC_ALERT_TITLE, PLC_ALERT_BODY);
-        }
-        Ok(_) => {}
-        Err(e) => {
-            tracing::warn!(did, error = %e, "could not classify the audit log after an operation; left for the next sweep");
-        }
+    if let Err(e) = classify_and_notify(core, did, log_json, expected) {
+        tracing::warn!(did, error = %e, "could not classify the audit log after an operation; left for the next sweep");
     }
+}
+
+/// The CIDs of `did`'s open alarms, once `log_json` is classified. For a caller about to sign
+/// on the strength of the answer, so unlike [`absorb_log`] it fails.
+pub(crate) fn open_alarms(
+    core: &crate::oauth::Core,
+    did: &str,
+    log_json: &str,
+) -> Result<Vec<String>, MonitorError> {
+    let changes = classify_and_notify(core, did, log_json, &[])?;
+    Ok(changes.into_iter().map(|c| c.cid).collect())
+}
+
+/// [`classify_log`] outside a sweep. Notifies at once: the next sweep reports the change as
+/// standing, not new.
+fn classify_and_notify(
+    core: &crate::oauth::Core,
+    did: &str,
+    log_json: &str,
+    expected: &[String],
+) -> Result<Vec<UnauthorizedChange>, MonitorError> {
+    let changes = classify_log(core, did, log_json, expected)?.unwrap_or_default();
+    if changes.iter().any(|c| c.is_new) {
+        core.notify(PLC_ALERT_TITLE, PLC_ALERT_BODY);
+    }
+    Ok(changes)
 }
 
 /// Classify the entries of `log_json` missing from the cached log, fold them into the standing
@@ -367,7 +389,7 @@ fn unauthorized_changes(
         unauthorized.push(UnauthorizedChange {
             cid: entry.cid.clone(),
             created_at: entry.created_at.clone(),
-            signing_key: identify_signing_key(&op_json, current_entries, entry),
+            signing_key: identify_signing_key(current_entries, entry),
             operation: entry.operation.clone(),
             is_new: true,
         });
@@ -397,11 +419,7 @@ fn standing_changes(
 }
 
 /// Try each rotation key from the previous operation to identify who signed this entry.
-fn identify_signing_key(
-    op_json: &str,
-    all_entries: &[AuditEntry],
-    target: &AuditEntry,
-) -> Option<String> {
+fn identify_signing_key(all_entries: &[AuditEntry], target: &AuditEntry) -> Option<String> {
     // Find the entry just before target in the full log
     let prev_entry = all_entries
         .iter()
@@ -417,13 +435,18 @@ fn identify_signing_key(
         None => vec![],
     };
 
-    // Try each key individually
-    for key in &rotation_keys {
-        if verify_plc_operation(op_json, &[DidKeyUri(key.clone())]).is_ok() {
-            return Some(key.clone());
-        }
-    }
-    None
+    signer_rank(target, &rotation_keys).map(|rank| rotation_keys[rank].clone())
+}
+
+/// The position in `rotation_keys` of the key that signed `entry` (a tombstone included), or
+/// `None` if none of them did. A lower position outranks a higher one.
+pub(crate) fn signer_rank(entry: &AuditEntry, rotation_keys: &[String]) -> Option<usize> {
+    let op_json = entry.operation.to_string();
+    rotation_keys.iter().position(|key| {
+        let key = [DidKeyUri(key.clone())];
+        verify_plc_operation(&op_json, &key).is_ok()
+            || verify_plc_tombstone_op(&op_json, &key).is_ok()
+    })
 }
 
 pub const MONITOR_INTERVAL_SECS: u64 = 15 * 60; // 15 minutes

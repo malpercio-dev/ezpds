@@ -34,6 +34,13 @@ impl PlcKey {
             scalar: scalar.expect("scalar").try_into().expect("32 bytes"),
         }
     }
+
+    fn sign(&self, data: &[u8]) -> Result<Vec<u8>, crypto::CryptoError> {
+        use p256::ecdsa::{signature::Signer, Signature, SigningKey};
+        let key = SigningKey::from_slice(&self.scalar).expect("scalar");
+        let signature: Signature = key.sign(data);
+        Ok(signature.normalize_s().to_bytes().to_vec())
+    }
 }
 
 impl PlcHistory {
@@ -46,25 +53,35 @@ impl PlcHistory {
 
     /// Append an operation listing `keys` and `handle`, signed by `signer`. Returns its CID.
     pub fn push(&mut self, keys: &[&PlcKey], handle: &str, signer: &PlcKey) -> String {
-        let prev = self.entries.last().map(|e| e["cid"].as_str().expect("cid"));
         let service = crypto::PlcService {
             service_type: "AtprotoPersonalDataServer".to_string(),
             endpoint: "https://pds.test".to_string(),
         };
         let signed = crypto::build_did_plc_rotation_op(
-            prev.unwrap_or("bafy_before"),
+            self.live_head().unwrap_or("bafy_before"),
             keys.iter().map(|k| k.id.clone()).collect(),
             [("atproto".to_string(), keys[0].id.clone())].into(),
             vec![format!("at://{handle}")],
             [("atproto_pds".to_string(), service)].into(),
-            |data| {
-                use p256::ecdsa::{signature::Signer, Signature, SigningKey};
-                let key = SigningKey::from_slice(&signer.scalar).expect("scalar");
-                let signature: Signature = key.sign(data);
-                Ok(signature.normalize_s().to_bytes().to_vec())
-            },
+            |data| signer.sign(data),
         )
         .expect("sign operation");
+        self.record(signed)
+    }
+
+    /// Append an operation retiring the identity, signed by `signer`. Returns its CID.
+    pub fn push_tombstone(&mut self, signer: &PlcKey) -> String {
+        let prev = self.live_head().expect("an operation");
+        let signed = crypto::build_did_plc_tombstone_op(prev, |data| signer.sign(data));
+        self.record(signed.expect("sign tombstone"))
+    }
+
+    fn live_head(&self) -> Option<&str> {
+        let live = self.entries.iter().rfind(|e| e["nullified"] == false)?;
+        live["cid"].as_str()
+    }
+
+    fn record(&mut self, signed: crypto::SignedPlcOperation) -> String {
         let operation: serde_json::Value =
             serde_json::from_str(&signed.signed_op_json).expect("operation JSON");
         self.entries.push(serde_json::json!({
@@ -72,6 +89,25 @@ impl PlcHistory {
             "nullified": false, "operation": operation,
         }));
         signed.cid
+    }
+
+    fn entry(&mut self, cid: &str) -> &mut serde_json::Value {
+        let mut entries = self.entries.iter_mut();
+        entries.find(|e| e["cid"] == cid).expect("an entry")
+    }
+
+    /// Mark an operation as one the directory no longer counts.
+    pub fn nullify(&mut self, cid: &str) {
+        self.entry(cid)["nullified"] = true.into();
+    }
+
+    pub fn set_created_at(&mut self, cid: &str, at: &str) {
+        self.entry(cid)["createdAt"] = at.into();
+    }
+
+    /// Serve an operation under a CID that isn't its own.
+    pub fn relabel(&mut self, cid: &str, other: &str) {
+        self.entry(cid)["cid"] = other.into();
     }
 
     /// The latest operation, as signed.

@@ -691,6 +691,9 @@ export function buildRegistry(state: WalletState): Registry {
           changedServices: [],
           prevCid: `bafyharnessprev${didArg(args).slice(-6)}`,
         },
+        handleChange: { id: 'handle', old: 'changed.example.com', new: identity?.handle ?? null },
+        changedVerificationMethods: [],
+        keyOrderRestored: false,
         signedOp: { type: 'plc_operation', recovery: true, did: identity?.did },
       };
     },

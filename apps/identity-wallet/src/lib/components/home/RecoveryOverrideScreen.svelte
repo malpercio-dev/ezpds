@@ -6,6 +6,7 @@
     isCodedError,
     type SignedRecoveryOp,
     type RecoveryError,
+    type ValueChange,
   } from '$lib/ipc';
   import { getDeadline, getUrgency } from '$lib/deadline';
   import { truncateDid } from '$lib/did-doc-utils';
@@ -63,6 +64,12 @@
         return 'This wallet doesn’t hold the key for this identity, so it can’t sign the override.';
       case 'UNAUTHORIZED_CHANGE_NOT_FOUND':
         return 'The flagged change is no longer in this identity’s public history. Go back and review the history again.';
+      case 'EARLIER_CHANGE_EXPIRED':
+        return 'Reversing this change would also reverse an earlier one, and the recovery window for that one has expired. Nothing was signed.';
+      case 'DEVICE_KEY_OUTRANKED':
+        return 'This device’s key doesn’t rank above the key that made this change, so the public record wouldn’t accept an override. Nothing was signed.';
+      case 'UNDO_UNDETERMINED':
+        return 'Obsign couldn’t work out from the public record how to safely reverse this change. Nothing was signed.';
       case 'PLC_DIRECTORY_ERROR':
         return phase === 'build'
           ? 'Couldn’t read this identity’s public history. Try again in a moment.'
@@ -72,6 +79,10 @@
       default:
         return 'Something went wrong. Please try again.';
     }
+  }
+
+  function beforeAfter(change: ValueChange): string {
+    return `${change.old ?? 'none'} → ${change.new ?? 'none'}`;
   }
 
   /** The diagnostic detail carried on the error, when there is one. */
@@ -87,6 +98,15 @@
   let deadline = $derived(getDeadline(createdAt));
   let urgency = $derived(getUrgency(deadline, countdown.now));
   let isExpired = $derived(urgency === 'expired');
+  let changesNothing = $derived(
+    signedOp !== null &&
+      signedOp.diff.removedKeys.length === 0 &&
+      signedOp.diff.addedKeys.length === 0 &&
+      signedOp.diff.changedServices.length === 0 &&
+      signedOp.handleChange === null &&
+      signedOp.changedVerificationMethods.length === 0 &&
+      !signedOp.keyOrderRestored
+  );
 
   // Hold-to-override: a deliberate, irreversible confirmation gesture.
   const HOLD_MS = 1500;
@@ -179,9 +199,12 @@
     {:else if signedOp}
       <div class="block u-stack-sm">
         <p class="block-label u-block-label">This override will</p>
-        {#if signedOp.diff.removedKeys.length === 0 && signedOp.diff.addedKeys.length === 0 && signedOp.diff.changedServices.length === 0}
-          <p class="no-changes">No key or service changes to apply.</p>
+        {#if changesNothing}
+          <p class="no-changes">Your identity already matches what this would restore.</p>
         {:else}
+          {#if signedOp.handleChange}
+            <DiffRow variant="modify" title="Restore your handle" value={beforeAfter(signedOp.handleChange)} />
+          {/if}
           {#each signedOp.diff.removedKeys as key}
             <DiffRow variant="remove" title="Remove the unauthorized key" value={key} />
           {/each}
@@ -197,6 +220,16 @@
               <DiffRow variant="modify" title="Change service {service.id}" value="{service.oldEndpoint} → {service.newEndpoint}" />
             {/if}
           {/each}
+          {#each signedOp.changedVerificationMethods as method}
+            <DiffRow
+              variant="modify"
+              title={method.id === 'atproto' ? 'Restore the signing key' : `Restore key ${method.id}`}
+              value={beforeAfter(method)}
+            />
+          {/each}
+          {#if signedOp.keyOrderRestored}
+            <DiffRow variant="restore" title="Restore the order of your keys" />
+          {/if}
         {/if}
       </div>
 

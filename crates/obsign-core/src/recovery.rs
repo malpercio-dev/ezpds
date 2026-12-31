@@ -5,14 +5,20 @@
 //! Functional Core; the build/submit commands are Imperative Shell.
 //!
 //! `build_recovery_override` fetches the audit log, identifies the fork point
-//! ([`find_fork_point`] — the last legitimate operation before unauthorized changes; the
-//! *earliest* fork when several unauthorized ops are chained), builds a counter-op
-//! restoring the pre-unauthorized state with `prev` at the fork-point CID (so submission
-//! nullifies everything after the fork), and signs it with the per-DID device key.
+//! ([`find_fork_point`] — the nearest earlier live operation that isn't itself an open alarm,
+//! so several chained unauthorized ops are all undone), builds a counter-op restoring that
+//! operation's state with `prev` at its CID (so submission nullifies everything after the
+//! fork), and signs it with the per-DID device key.
+//!
+//! The directory accepts a counter-op only from a key ranked above the one that signed the
+//! first operation it undoes, and only within 72 hours of that operation. Both are read from
+//! the log and checked before signing; if the signer can't be determined, nothing is signed.
+//!
 //! `submit_recovery_override` POSTs the signed op to plc.directory and updates the cached
 //! audit log and DID document. There is no separate pre-sign allowlist guard here: the
-//! counter-op's contents are derived entirely from the audit log's pre-fork state — never
-//! from caller input — which is the mutation bound an allowlist would otherwise assert. The Tauri commands are `build_recovery_override_cmd` /
+//! counter-op's contents are the fork point's state, whose recomputed CID must match the
+//! `prev` being signed. So a false log can't get other contents signed onto a real operation:
+//! that is the mutation bound an allowlist would otherwise assert. The Tauri commands are `build_recovery_override_cmd` /
 //! `submit_recovery_override_cmd`; [`RecoveryState`] `{ did, signed_op }` rides
 //! `Core.recovery_state` between them (`tokio::sync::Mutex`, held across `.await`).
 //!
@@ -22,8 +28,7 @@
 //! `RECOVERY_WINDOW_MS` in `deadline.ts`.
 //!
 //! [`RecoveryError`] serializes as `{ code: "SCREAMING_SNAKE_CASE" }` and
-//! [`SignedRecoveryOp`] as camelCase `{ diff, signedOp }`; TypeScript counterparts must
-//! match.
+//! [`SignedRecoveryOp`] as camelCase; TypeScript counterparts must match.
 
 use crate::claim::{ChangeType, ClaimResult, OpDiff, ServiceChange};
 use crate::identity_store::PerDidSignError;
@@ -39,8 +44,32 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct SignedRecoveryOp {
     /// Human-readable diff of what the recovery operation changes.
     pub diff: OpDiff,
+    /// What it changes that `diff` doesn't cover.
+    #[serde(flatten)]
+    pub details: RestoredDetails,
     /// The signed PLC operation JSON, ready to POST to plc.directory.
     pub signed_op: serde_json::Value,
+}
+
+/// The parts of an override's before/after that [`OpDiff`] has no field for.
+#[derive(Debug, Default, PartialEq, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoredDetails {
+    /// The handle, if the override changes it.
+    pub handle_change: Option<ValueChange>,
+    /// Verification methods (the signing key among them) the override changes.
+    pub changed_verification_methods: Vec<ValueChange>,
+    /// Rotation keys present before and after swap rank.
+    pub key_order_restored: bool,
+}
+
+/// One value before and after an override. `None` means absent.
+#[derive(Debug, PartialEq, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ValueChange {
+    pub id: String,
+    pub old: Option<String>,
+    pub new: Option<String>,
 }
 
 /// State for a pending recovery override, held between build and submit.
@@ -71,64 +100,99 @@ pub enum RecoveryError {
     IdentityNotFound { message: String },
     #[error("No unauthorized changes found for the given CID")]
     UnauthorizedChangeNotFound,
+    /// Undoing this change also undoes an earlier one, whose window has closed.
+    #[error("The recovery window of an earlier unauthorized change has expired")]
+    EarlierChangeExpired,
+    /// The directory would refuse the override: this device's key doesn't rank above the signer's.
+    #[error("This device's key does not outrank the key that signed the change")]
+    DeviceKeyOutranked,
+    /// The log doesn't show what to restore or who signed the change, so nothing was signed.
+    #[error("Cannot determine how to undo the change: {message}")]
+    UndoUndetermined { message: String },
 }
 
-/// Identifies the fork point — the last legitimate operation before unauthorized changes began.
-///
-/// Walks backward through the audit log from the target unauthorized operation CID.
-/// For multiple sequential unauthorized ops, returns the earliest fork point
-/// (the last device-key-signed op before the first unauthorized op in the sequence).
-///
-/// Returns `(fork_point_entry, pre_unauthorized_state)` where:
-/// - `fork_point_entry` is the last legitimate AuditEntry (its CID becomes the `prev` for the counter-op)
-/// - `pre_unauthorized_state` is the VerifiedPlcOp representing the state to restore
-pub fn find_fork_point(
-    audit_log: &[AuditEntry],
-    unauthorized_op_cid: &str,
+/// Where an override forks the log.
+#[derive(Debug)]
+pub struct ForkPoint<'a> {
+    /// The operation to go back to. Its CID becomes the counter-op's `prev`.
+    pub entry: &'a AuditEntry,
+    /// The state to restore, as read from `entry`.
+    pub state: crypto::VerifiedPlcOp,
+    /// The earliest operation the override undoes: the one the directory judges it against.
+    pub first_undone: &'a AuditEntry,
+}
+
+/// Identifies the fork point: the nearest live operation before the disputed one that isn't an
+/// open alarm (`open_alarms`, by CID). Refuses unless the device key outranks, in the fork
+/// point's `rotationKeys`, the signer of the first operation being undone.
+pub fn find_fork_point<'a>(
+    audit_log: &'a [AuditEntry],
+    disputed_cid: &str,
+    open_alarms: &[String],
     device_key: &DidKeyUri,
-) -> Result<(AuditEntry, crypto::VerifiedPlcOp), RecoveryError> {
-    // Find the index of the unauthorized operation in the audit log.
-    let target_idx = audit_log
+) -> Result<ForkPoint<'a>, RecoveryError> {
+    let undetermined = |message: &str| RecoveryError::UndoUndetermined {
+        message: message.to_string(),
+    };
+    // Nullified operations are no part of the chain: each live one builds on the live one before.
+    let live: Vec<&AuditEntry> = audit_log.iter().filter(|e| !e.nullified).collect();
+    let disputed = live
         .iter()
-        .position(|e| e.cid == unauthorized_op_cid)
+        .position(|e| e.cid == disputed_cid)
         .ok_or(RecoveryError::UnauthorizedChangeNotFound)?;
+    let fork = live[..disputed]
+        .iter()
+        .rposition(|e| !open_alarms.contains(&e.cid))
+        .ok_or_else(|| undetermined("no accepted operation before the change"))?;
+    let (entry, first_undone) = (live[fork], live[fork + 1]);
 
-    if target_idx == 0 {
-        return Err(RecoveryError::SigningFailed {
-            message: "Cannot recover from the genesis operation".to_string(),
-        });
+    // Only the identity's first operation is signed by a key it lists itself.
+    let signers: Vec<DidKeyUri> = rotation_keys(live[fork.saturating_sub(1)])
+        .into_iter()
+        .map(DidKeyUri)
+        .collect();
+    let state = crypto::verify_plc_operation(&entry.operation.to_string(), &signers)
+        .map_err(|e| undetermined(&format!("could not read the operation to go back to: {e}")))?;
+    if state.cid != entry.cid {
+        return Err(undetermined(
+            "the operation to go back to does not match its CID",
+        ));
     }
 
-    // Walk backward from the operation BEFORE the unauthorized one to find the
-    // last operation signed by the device key. If multiple unauthorized ops are
-    // in sequence, we skip past all of them to find the earliest fork point.
-    for i in (0..target_idx).rev() {
-        let entry = &audit_log[i];
-        let op_json =
-            serde_json::to_string(&entry.operation).map_err(|e| RecoveryError::SigningFailed {
-                message: format!("Failed to serialize operation: {e}"),
-            })?;
-
-        // Try to verify with the device key. If verification succeeds,
-        // this is the last legitimate operation (the fork point).
-        match crypto::verify_plc_operation(&op_json, std::slice::from_ref(device_key)) {
-            Ok(verified) => return Ok((entry.clone(), verified)),
-            Err(_) => continue, // Not signed by device key, keep looking
-        }
+    let signer = crate::plc_monitor::signer_rank(first_undone, &state.rotation_keys)
+        .ok_or_else(|| undetermined("could not tell which key signed the change"))?;
+    match state.rotation_keys.iter().position(|k| *k == device_key.0) {
+        Some(device) if device < signer => Ok(ForkPoint {
+            entry,
+            state,
+            first_undone,
+        }),
+        _ => Err(RecoveryError::DeviceKeyOutranked),
     }
+}
 
-    Err(RecoveryError::SigningFailed {
-        message: "No device-key-signed operation found before the unauthorized change".to_string(),
-    })
+/// An operation's rotation keys, highest rank first. The legacy `create` genesis names its two
+/// in separate fields; the directory ranks them in this order.
+fn rotation_keys(entry: &AuditEntry) -> Vec<String> {
+    let op = &entry.operation;
+    let keys = match op["rotationKeys"].as_array() {
+        Some(keys) => keys.iter().collect(),
+        None => vec![&op["recoveryKey"], &op["signingKey"]],
+    };
+    keys.into_iter()
+        .filter_map(|k| k.as_str().map(String::from))
+        .collect()
 }
 
 const RECOVERY_WINDOW_HOURS: i64 = 72;
 
-/// The rotation keys and services of a single PLC operation — the two parts of
-/// the state a recovery diff compares.
+/// The state of a single PLC operation, as a recovery diff compares it.
+#[derive(Default)]
 pub struct OpState {
     pub rotation_keys: Vec<String>,
     pub services: BTreeMap<String, PlcService>,
+    pub also_known_as: Vec<String>,
+    pub verification_methods: BTreeMap<String, String>,
 }
 
 /// Reads the current (unauthorized) state from the tip of the audit log.
@@ -142,32 +206,17 @@ pub struct OpState {
 /// state), so malformed fields degrade to empty rather than failing the recovery.
 pub fn current_state_from_audit_log(audit_log: &[AuditEntry]) -> OpState {
     let Some(tip) = audit_log.iter().rev().find(|e| !e.nullified) else {
-        return OpState {
-            rotation_keys: vec![],
-            services: BTreeMap::new(),
-        };
+        return OpState::default();
     };
-    let op = &tip.operation;
-
-    let rotation_keys = op
-        .get("rotationKeys")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let services = op
-        .get("services")
-        .cloned()
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
+    fn field<T: serde::de::DeserializeOwned + Default>(tip: &AuditEntry, name: &str) -> T {
+        serde_json::from_value(tip.operation[name].clone()).unwrap_or_default()
+    }
 
     OpState {
-        rotation_keys,
-        services,
+        rotation_keys: field(tip, "rotationKeys"),
+        services: field(tip, "services"),
+        also_known_as: field(tip, "alsoKnownAs"),
+        verification_methods: field(tip, "verificationMethods"),
     }
 }
 
@@ -246,6 +295,55 @@ pub fn build_op_diff(
     }
 }
 
+/// The rest of the before/after: handle, verification methods and rotation-key order.
+pub fn restored_details(
+    current: &OpState,
+    fork_point_state: &crypto::VerifiedPlcOp,
+) -> RestoredDetails {
+    let change = |id: &str, old: Option<String>, new: Option<String>| {
+        (old != new).then(|| ValueChange {
+            id: id.to_string(),
+            old,
+            new,
+        })
+    };
+    let handle = |aka: &[String]| {
+        let names: Vec<&str> = aka
+            .iter()
+            .map(|a| a.strip_prefix("at://").unwrap_or(a))
+            .collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    };
+    let (old_methods, new_methods) = (
+        &current.verification_methods,
+        &fork_point_state.verification_methods,
+    );
+    let ids: BTreeSet<&String> = old_methods.keys().chain(new_methods.keys()).collect();
+    let (old_keys, new_keys) = (&current.rotation_keys, &fork_point_state.rotation_keys);
+
+    RestoredDetails {
+        handle_change: change(
+            "handle",
+            handle(&current.also_known_as),
+            handle(&fork_point_state.also_known_as),
+        ),
+        changed_verification_methods: ids
+            .into_iter()
+            .filter_map(|id| {
+                change(
+                    id,
+                    old_methods.get(id).cloned(),
+                    new_methods.get(id).cloned(),
+                )
+            })
+            .collect(),
+        key_order_restored: old_keys
+            .iter()
+            .filter(|k| new_keys.contains(k))
+            .ne(new_keys.iter().filter(|k| old_keys.contains(k))),
+    }
+}
+
 /// Checks whether the 72-hour recovery window is still open for an unauthorized operation.
 ///
 /// Returns `Ok(())` if recovery is still possible, or `Err(RecoveryWindowExpired)` if
@@ -271,11 +369,8 @@ pub fn check_recovery_window(
 
 /// Builds a signed recovery override operation.
 ///
-/// Fetches the full audit log, identifies the fork point (last device-key-signed
-/// operation before the unauthorized change), builds a PLC rotation op that
-/// restores the pre-unauthorized state, and signs it with the per-DID device key.
-///
-/// For multiple sequential unauthorized ops, targets the earliest fork point.
+/// Fetches the full audit log, identifies the fork point ([`find_fork_point`]), builds a PLC
+/// rotation op that restores its state, and signs it with the per-DID device key.
 pub async fn build_recovery_override(
     core: &crate::oauth::Core,
     did: &str,
@@ -293,7 +388,7 @@ pub async fn build_recovery_override(
             })?;
 
     let audit_log =
-        crypto::parse_audit_log(&audit_log_json).map_err(|e| RecoveryError::SigningFailed {
+        crypto::parse_audit_log(&audit_log_json).map_err(|e| RecoveryError::PlcDirectoryError {
             message: format!("Failed to parse audit log: {e}"),
         })?;
 
@@ -314,24 +409,40 @@ pub async fn build_recovery_override(
             })?;
     let device_key_uri = DidKeyUri(device_pub.key_id.clone());
 
-    // 4. Identify the fork point.
-    let (fork_entry, fork_state) =
-        find_fork_point(&audit_log, unauthorized_op_cid, &device_key_uri)?;
+    // 4. Identify the fork point. The log is classified first, so an unauthorized operation
+    //    no sweep has seen yet can't be mistaken for accepted history.
+    let open_alarms = crate::plc_monitor::open_alarms(core, did, &audit_log_json).map_err(|e| {
+        RecoveryError::UndoUndetermined {
+            message: format!("Failed to classify the audit log: {e}"),
+        }
+    })?;
+    let fork = find_fork_point(
+        &audit_log,
+        unauthorized_op_cid,
+        &open_alarms,
+        &device_key_uri,
+    )?;
+    check_recovery_window(core, &fork.first_undone.created_at).map_err(|e| match e {
+        RecoveryError::RecoveryWindowExpired => RecoveryError::EarlierChangeExpired,
+        other => other,
+    })?;
 
     // 5. Build the counter-operation restoring the fork-point state.
     //    The `prev` field points to the fork point's CID. Diff the current
     //    (unauthorized) tip state against the fork-point state so the UI shows a
     //    true before/after rather than the whole restored state as "added".
     let current_state = current_state_from_audit_log(&audit_log);
-    let diff = build_op_diff(&current_state, &fork_state, &fork_entry.cid);
+    let diff = build_op_diff(&current_state, &fork.state, &fork.entry.cid);
+    let details = restored_details(&current_state, &fork.state);
 
     // 6. Sign with the per-DID device key.
     //    On macOS/simulator: read private key bytes from Keychain, sign with P-256.
     //    On real iOS: use Secure Enclave via the app label in Keychain.
-    let signed_op = sign_recovery_op(core, did, &fork_entry.cid, &fork_state)?;
+    let signed_op = sign_recovery_op(core, did, &fork.entry.cid, &fork.state)?;
 
     Ok(SignedRecoveryOp {
         diff,
+        details,
         signed_op: serde_json::from_str(&signed_op.signed_op_json).map_err(|e| {
             RecoveryError::SigningFailed {
                 message: format!("Failed to parse signed op JSON: {e}"),
@@ -483,6 +594,7 @@ pub async fn submit_recovery_override_cmd(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plc_history::{PlcHistory, PlcKey};
 
     #[test]
     fn test_recovery_error_serialization() {
@@ -501,209 +613,6 @@ mod tests {
             serialized2.get("code").map(|v| v.as_str()),
             Some(Some("SIGNING_FAILED"))
         );
-    }
-
-    #[test]
-    fn test_find_fork_point_single_unauthorized_after_genesis() {
-        // Setup: Generate two keys - the device key will sign operations, another rotation key for initial setup
-        let device_key = crypto::generate_p256_keypair().expect("device key generation");
-        let device_key_uri = device_key.key_id;
-
-        let rotation_key = crypto::generate_p256_keypair().expect("rotation key generation");
-
-        // Build genesis operation where device key is the signing key (simulating a device-signed operation)
-        let genesis_op = crypto::build_did_plc_genesis_op(
-            &rotation_key.key_id,
-            &device_key_uri,
-            &device_key.private_key_bytes,
-            "alice.test",
-            "https://pds.test",
-        )
-        .expect("build genesis op");
-
-        let genesis_operation: serde_json::Value =
-            serde_json::from_str(&genesis_op.signed_op_json).expect("parse genesis op json");
-
-        let genesis_cid = "bafy_genesis";
-        let did = &genesis_op.did;
-
-        // Create an unauthorized operation entry (signed by attacker, not device key)
-        let attacker_key = crypto::generate_p256_keypair().expect("attacker key generation");
-        let unauth_operation = serde_json::json!({
-            "type": "plc_operation",
-            "prev": genesis_cid,
-            "rotationKeys": [attacker_key.key_id.0.as_str()],
-            "verificationMethods": {},
-            "services": {},
-            "alsoKnownAs": [],
-            "sig": "fake_signature_from_attacker"
-        });
-
-        // Create audit log JSON and parse it to get proper AuditEntry structs
-        let unauthorized_cid = "bafy_unauthorized";
-        let audit_log_json = serde_json::json!([
-            {
-                "did": did,
-                "cid": genesis_cid,
-                "createdAt": "2026-03-29T00:00:00Z",
-                "nullified": false,
-                "operation": genesis_operation
-            },
-            {
-                "did": did,
-                "cid": unauthorized_cid,
-                "createdAt": "2026-03-29T01:00:00Z",
-                "nullified": false,
-                "operation": unauth_operation
-            }
-        ]);
-
-        let audit_log_str = serde_json::to_string(&audit_log_json).expect("serialize audit log");
-        let audit_log = crypto::parse_audit_log(&audit_log_str).expect("parse audit log");
-
-        // Test: find_fork_point should return the genesis entry (which was signed by device_key)
-        let (fork_entry, _verified) =
-            find_fork_point(&audit_log, unauthorized_cid, &device_key_uri)
-                .expect("find_fork_point succeeds");
-
-        assert_eq!(fork_entry.cid, genesis_cid);
-        assert_eq!(fork_entry.created_at, "2026-03-29T00:00:00Z");
-    }
-
-    #[test]
-    fn test_find_fork_point_target_cid_not_found() {
-        let device_key = crypto::generate_p256_keypair().expect("device key generation");
-        let device_key_uri = device_key.key_id;
-
-        let audit_log = vec![];
-
-        let result = find_fork_point(&audit_log, "bafy_nonexistent", &device_key_uri);
-        assert!(matches!(
-            result,
-            Err(RecoveryError::UnauthorizedChangeNotFound)
-        ));
-    }
-
-    #[test]
-    fn test_find_fork_point_target_is_genesis() {
-        let device_key = crypto::generate_p256_keypair().expect("device key generation");
-        let device_key_uri = device_key.key_id;
-
-        let pds_key = crypto::generate_p256_keypair().expect("PDS key generation");
-        let genesis_op = crypto::build_did_plc_genesis_op(
-            &device_key_uri,
-            &pds_key.key_id,
-            &pds_key.private_key_bytes,
-            "alice.test",
-            "https://pds.test",
-        )
-        .expect("build genesis op");
-
-        let genesis_operation: serde_json::Value =
-            serde_json::from_str(&genesis_op.signed_op_json).expect("parse genesis op json");
-
-        let genesis_cid = "bafy_genesis";
-
-        // Create audit log with just the genesis entry
-        let audit_log_json = serde_json::json!([{
-            "did": genesis_op.did.as_str(),
-            "cid": genesis_cid,
-            "createdAt": "2026-03-29T00:00:00Z",
-            "nullified": false,
-            "operation": genesis_operation
-        }]);
-
-        let audit_log_str = serde_json::to_string(&audit_log_json).expect("serialize audit log");
-        let audit_log = crypto::parse_audit_log(&audit_log_str).expect("parse audit log");
-
-        // Trying to recover from genesis should fail
-        let result = find_fork_point(&audit_log, genesis_cid, &device_key_uri);
-        assert!(matches!(result, Err(RecoveryError::SigningFailed { .. })));
-    }
-
-    #[test]
-    fn test_find_fork_point_multiple_unauthorized_ops_in_sequence() {
-        // Setup: Generate device key that will sign the genesis
-        let device_key = crypto::generate_p256_keypair().expect("device key generation");
-        let device_key_uri = device_key.key_id;
-
-        let rotation_key = crypto::generate_p256_keypair().expect("rotation key generation");
-
-        // Genesis (device-key signed with rotation_key in rotationKeys[0])
-        let genesis_op = crypto::build_did_plc_genesis_op(
-            &rotation_key.key_id,
-            &device_key_uri,
-            &device_key.private_key_bytes,
-            "alice.test",
-            "https://pds.test",
-        )
-        .expect("build genesis op");
-
-        let genesis_operation: serde_json::Value =
-            serde_json::from_str(&genesis_op.signed_op_json).expect("parse genesis op json");
-
-        let genesis_cid = "bafy_genesis";
-        let did = &genesis_op.did;
-
-        // First unauthorized operation (created by attacker1)
-        let attacker1 = crypto::generate_p256_keypair().expect("attacker1 key generation");
-        let unauth_op1 = serde_json::json!({
-            "type": "plc_operation",
-            "prev": genesis_cid,
-            "rotationKeys": [attacker1.key_id.0.as_str()],
-            "verificationMethods": {},
-            "services": {},
-            "alsoKnownAs": [],
-            "sig": "fake_sig_1"
-        });
-
-        // Second unauthorized operation (built on top of first)
-        let attacker2 = crypto::generate_p256_keypair().expect("attacker2 key generation");
-        let unauth_cid1 = "bafy_unauth1";
-        let unauth_op2 = serde_json::json!({
-            "type": "plc_operation",
-            "prev": unauth_cid1,
-            "rotationKeys": [attacker2.key_id.0.as_str()],
-            "verificationMethods": {},
-            "services": {},
-            "alsoKnownAs": [],
-            "sig": "fake_sig_2"
-        });
-
-        // Create audit log with all three entries
-        let unauth_cid2 = "bafy_unauth2";
-        let audit_log_json = serde_json::json!([
-            {
-                "did": did,
-                "cid": genesis_cid,
-                "createdAt": "2026-03-29T00:00:00Z",
-                "nullified": false,
-                "operation": genesis_operation
-            },
-            {
-                "did": did,
-                "cid": unauth_cid1,
-                "createdAt": "2026-03-29T01:00:00Z",
-                "nullified": false,
-                "operation": unauth_op1
-            },
-            {
-                "did": did,
-                "cid": unauth_cid2,
-                "createdAt": "2026-03-29T02:00:00Z",
-                "nullified": false,
-                "operation": unauth_op2
-            }
-        ]);
-
-        let audit_log_str = serde_json::to_string(&audit_log_json).expect("serialize audit log");
-        let audit_log = crypto::parse_audit_log(&audit_log_str).expect("parse audit log");
-
-        // When targeting the second unauthorized op, should find the earliest fork point (genesis)
-        let (fork_entry, _) = find_fork_point(&audit_log, unauth_cid2, &device_key_uri)
-            .expect("find_fork_point succeeds");
-
-        assert_eq!(fork_entry.cid, genesis_cid);
     }
 
     #[test]
@@ -805,6 +714,7 @@ mod tests {
                     )
                 })
                 .collect(),
+            ..OpState::default()
         }
     }
 
@@ -993,156 +903,6 @@ mod tests {
         );
     }
 
-    /// build_recovery_override returns a SignedRecoveryOp that can be verified with device key.
-    /// Sets up an identity with IdentityStore, generates real keys and signed operations,
-    /// starts a httpmock::MockServer serving an audit log with genesis + unauthorized op,
-    /// calls build_recovery_override with PdsClient pointed at the mock server,
-    /// and verifies the returned SignedRecoveryOp signature and diff integrity.
-    ///
-    /// This test requires socket binding which is blocked in sandboxed environments.
-    /// Run with: cargo test -p identity-wallet test_build_recovery_override_signs_with_device_key -- --ignored
-    #[tokio::test]
-    #[ignore] // Requires socket binding; ignore in sandboxed environments
-    async fn test_build_recovery_override_signs_with_device_key() {
-        let core = &crate::test_support::core();
-        use httpmock::prelude::*;
-
-        let did = "did:plc:ac73build";
-
-        // Setup identity with IdentityStore (pattern from plc_monitor.rs)
-        let store = core.identities();
-        let _ = store.remove_identity(did);
-        store.add_identity(did).expect("add_identity");
-        let device_pub = store
-            .get_or_create_device_key(did)
-            .expect("device key generation failed");
-        let device_priv_bytes: [u8; 32] = core
-            .keys()
-            .get_item(&format!("{did}:device-key"))
-            .expect("device key retrieval")
-            .try_into()
-            .expect("device key 32 bytes");
-
-        // Generate rotation key for genesis
-        let rotation_key = crypto::generate_p256_keypair().expect("rotation key generation");
-
-        // Build real genesis operation signed by device key
-        let genesis_op = crypto::build_did_plc_genesis_op(
-            &rotation_key.key_id,
-            &crypto::DidKeyUri(device_pub.key_id.clone()),
-            &device_priv_bytes,
-            "test.bsky.social",
-            "https://pds.test",
-        )
-        .expect("build genesis op");
-
-        let genesis_operation: serde_json::Value =
-            serde_json::from_str(&genesis_op.signed_op_json).expect("parse genesis op json");
-
-        // Create unauthorized operation (signed by attacker, not device key)
-        let attacker_key = crypto::generate_p256_keypair().expect("attacker key generation");
-        let unauth_operation = serde_json::json!({
-            "type": "plc_operation",
-            "prev": "bafy_genesis",
-            "rotationKeys": [attacker_key.key_id.0.as_str()],
-            "verificationMethods": {},
-            "services": {},
-            "alsoKnownAs": [],
-            "sig": "fake_attacker_signature"
-        });
-
-        // Build audit log JSON with dynamic timestamps within the 72-hour recovery window
-        let genesis_time = (chrono::Utc::now() - Duration::hours(2)).to_rfc3339();
-        let unauth_time = (chrono::Utc::now() - Duration::hours(1)).to_rfc3339();
-
-        let audit_log_json = serde_json::json!([
-            {
-                "did": did,
-                "cid": "bafy_genesis",
-                "createdAt": genesis_time,
-                "nullified": false,
-                "operation": genesis_operation
-            },
-            {
-                "did": did,
-                "cid": "bafy_unauthorized",
-                "createdAt": unauth_time,
-                "nullified": false,
-                "operation": unauth_operation
-            }
-        ]);
-
-        // Setup mock server
-        let mock_server = MockServer::start();
-        let client = crate::pds_client::new_for_test(mock_server.base_url());
-        let core = &core.with_pds_client(client);
-
-        // Mock GET /{did}/log/audit — returns audit log with genesis + unauthorized op
-        mock_server.mock(|when, then| {
-            when.method(GET).path(format!("/{did}/log/audit"));
-            then.status(200)
-                .header("content-type", "application/json")
-                .json_body(audit_log_json.clone());
-        });
-
-        // Execute build_recovery_override
-        let signed_recovery = build_recovery_override(core, did, "bafy_unauthorized")
-            .await
-            .expect("build_recovery_override should succeed");
-
-        // Verify diff.prev_cid is the fork point CID (genesis)
-        assert_eq!(
-            signed_recovery.diff.prev_cid,
-            Some("bafy_genesis".to_string()),
-            "prev_cid should be the fork point (genesis) CID"
-        );
-
-        // Verify diff.added_keys contains the fork-point rotation keys
-        assert!(
-            !signed_recovery.diff.added_keys.is_empty(),
-            "added_keys should contain rotation keys from fork point"
-        );
-        assert!(
-            signed_recovery
-                .diff
-                .added_keys
-                .contains(&rotation_key.key_id.0),
-            "rotation_key should be in added_keys"
-        );
-
-        // The attacker's rotation key (current tip) is dropped by the recovery, so
-        // the true diff must report it as removed — not silently omit it.
-        assert_eq!(
-            signed_recovery.diff.removed_keys,
-            vec![attacker_key.key_id.0.clone()],
-            "attacker key should be in removed_keys"
-        );
-
-        // The attacker cleared the atproto_pds service; restoring the fork point
-        // re-adds it, so the diff reports it as Added with the restored endpoint.
-        let pds_change = signed_recovery
-            .diff
-            .changed_services
-            .iter()
-            .find(|s| s.id == "atproto_pds")
-            .expect("atproto_pds service change present");
-        assert_eq!(pds_change.change_type, ChangeType::Added);
-        assert_eq!(pds_change.old_endpoint, None);
-        assert_eq!(pds_change.new_endpoint.as_deref(), Some("https://pds.test"));
-
-        // Verify signed_op can be verified via crypto::verify_plc_operation with device key
-        let signed_op_json =
-            serde_json::to_string(&signed_recovery.signed_op).expect("serialize signed op to JSON");
-        let device_key_uri = crypto::DidKeyUri(device_pub.key_id.clone());
-        let verification_result =
-            crypto::verify_plc_operation(&signed_op_json, std::slice::from_ref(&device_key_uri));
-        assert!(
-            verification_result.is_ok(),
-            "Recovery operation must be verifiable with device key; got: {:?}",
-            verification_result.err()
-        );
-    }
-
     /// SignedRecoveryOp serializes correctly with camelCase
     #[test]
     fn test_signed_recovery_op_serializes_camel_case() {
@@ -1153,6 +913,7 @@ mod tests {
                 changed_services: vec![],
                 prev_cid: Some("bafy_cid".to_string()),
             },
+            details: RestoredDetails::default(),
             signed_op: serde_json::json!({
                 "type": "plc_operation",
                 "sig": "test_sig"
@@ -1165,6 +926,11 @@ mod tests {
         assert!(
             json.get("signedOp").is_some(),
             "signed_op should be serialized as signedOp"
+        );
+
+        assert!(
+            json.get("keyOrderRestored").is_some(),
+            "details are flattened"
         );
 
         // Verify the diff is included
@@ -1330,6 +1096,214 @@ mod tests {
         assert_eq!(
             result.updated_did_doc, recovered_did_doc,
             "Result should contain the recovered DID document"
+        );
+    }
+
+    // ── What an override goes back to ──────────────────────────────────────────
+
+    const DID: &str = "did:plc:undo";
+
+    /// An hour after [`PlcHistory`]'s operations, with this device's key and the host's.
+    fn claimed() -> (crate::oauth::Core, PlcKey, PlcKey) {
+        let core = crate::test_support::core_at(
+            DateTime::parse_from_rfc3339("2026-12-30T01:00:00Z")
+                .unwrap()
+                .timestamp() as u64,
+        );
+        let (device, host) = (PlcKey::device(&core, DID), PlcKey::generate());
+        (core, device, host)
+    }
+
+    /// A genesis and a claim, both signed by the host. Returns the claim's CID.
+    fn claim(history: &mut PlcHistory, device: &PlcKey, host: &PlcKey) -> String {
+        history.push(&[host], "a.test", host);
+        history.push(&[device, host], "a.test", host)
+    }
+
+    async fn undo(
+        core: &crate::oauth::Core,
+        history: &PlcHistory,
+        cid: &str,
+    ) -> Result<SignedRecoveryOp, RecoveryError> {
+        let (_server, core) = history.serve(core);
+        build_recovery_override(&core, DID, cid).await
+    }
+
+    /// The device has signed nothing on a newly claimed identity, and can still undo.
+    #[tokio::test]
+    async fn a_claimed_identity_goes_back_to_the_claim() {
+        let (core, device, host) = claimed();
+        let mut history = PlcHistory::new(DID);
+        let claim = claim(&mut history, &device, &host);
+        let accepted = history.head();
+        let hostile = history.push(&[&device, &host], "evil.test", &host);
+
+        let undo = undo(&core, &history, &hostile).await.expect("override");
+        assert_eq!(undo.signed_op["prev"], claim);
+        for field in [
+            "rotationKeys",
+            "alsoKnownAs",
+            "services",
+            "verificationMethods",
+        ] {
+            assert_eq!(undo.signed_op[field], accepted[field], "{field}");
+        }
+        crypto::verify_plc_operation(&undo.signed_op.to_string(), &[DidKeyUri(device.id)])
+            .expect("signed by the device key");
+        assert_eq!(
+            undo.details,
+            RestoredDetails {
+                handle_change: Some(ValueChange {
+                    id: "handle".into(),
+                    old: Some("evil.test".into()),
+                    new: Some("a.test".into()),
+                }),
+                ..RestoredDetails::default()
+            }
+        );
+    }
+
+    /// Disputing the last of a chain undoes all of it, whether or not a sweep saw it before.
+    #[tokio::test]
+    async fn chained_hostile_operations_are_all_undone() {
+        let (core, device, host) = claimed();
+        let attacker = PlcKey::generate();
+        let mut history = PlcHistory::new(DID);
+        claim(&mut history, &device, &host);
+        let own = history.push(&[&device, &host], "b.test", &device);
+        crate::plc_monitor::absorb_log(&core, DID, &history.json(), &[]);
+        history.push(&[&attacker, &device], "b.test", &host);
+        crate::plc_monitor::absorb_log(&core, DID, &history.json(), &[]);
+        let last = history.push(&[&attacker], "evil.test", &attacker);
+
+        let undo = undo(&core, &history, &last).await.expect("override");
+        assert_eq!(undo.signed_op["prev"], own);
+        assert_eq!(undo.diff.removed_keys, [attacker.id]);
+    }
+
+    /// An operation the directory already nullified is neither gone back to nor disputable.
+    #[tokio::test]
+    async fn a_nullified_operation_is_never_the_fork_point() {
+        let (core, device, host) = claimed();
+        let mut history = PlcHistory::new(DID);
+        let claim = claim(&mut history, &device, &host);
+        let nullified = history.push(&[&device, &host], "old.test", &device);
+        history.nullify(&nullified);
+        let hostile = history.push(&[&device, &host], "evil.test", &host);
+
+        let built = undo(&core, &history, &hostile).await.expect("override");
+        assert_eq!(built.signed_op["prev"], claim);
+        assert!(matches!(
+            undo(&core, &history, &nullified).await,
+            Err(RecoveryError::UnauthorizedChangeNotFound)
+        ));
+    }
+
+    /// Retiring the identity is an operation of another type; its signer still has to be read.
+    #[tokio::test]
+    async fn a_hostile_tombstone_can_be_undone() {
+        let (core, device, host) = claimed();
+        let mut history = PlcHistory::new(DID);
+        let claim = claim(&mut history, &device, &host);
+        let tombstone = history.push_tombstone(&host);
+
+        let undo = undo(&core, &history, &tombstone).await.expect("override");
+        assert_eq!(undo.signed_op["prev"], claim);
+    }
+
+    /// The directory would refuse these, so nothing is signed and the error says why.
+    #[tokio::test]
+    async fn an_override_the_directory_would_refuse_is_not_signed() {
+        // The host's key ranks above the device's.
+        let (core, device, host) = claimed();
+        let mut history = PlcHistory::new(DID);
+        history.push(&[&host], "a.test", &host);
+        history.push(&[&host, &device], "a.test", &host);
+        let hostile = history.push(&[&host, &device], "evil.test", &host);
+        assert!(matches!(
+            undo(&core, &history, &hostile).await,
+            Err(RecoveryError::DeviceKeyOutranked)
+        ));
+
+        // An earlier change in the chain is past its 72 hours.
+        let (core, device, host) = claimed();
+        let mut history = PlcHistory::new(DID);
+        claim(&mut history, &device, &host);
+        let early = history.push(&[&device, &host], "evil.test", &host);
+        history.set_created_at(&early, "2026-12-26T00:00:00Z");
+        let late = history.push(&[&device, &host], "worse.test", &host);
+        assert!(matches!(
+            undo(&core, &history, &late).await,
+            Err(RecoveryError::EarlierChangeExpired)
+        ));
+    }
+
+    /// Who signed the change, or what to restore, can't be read from the log.
+    #[tokio::test]
+    async fn an_unreadable_log_is_refused() {
+        let (core, device, host) = claimed();
+        let mut history = PlcHistory::new(DID);
+        claim(&mut history, &device, &host);
+        let unknown = history.push(&[&device, &host], "evil.test", &PlcKey::generate());
+        assert!(matches!(
+            undo(&core, &history, &unknown).await,
+            Err(RecoveryError::UndoUndetermined { .. })
+        ));
+
+        // A state that isn't the one its CID commits to.
+        let (core, device, host) = claimed();
+        let mut history = PlcHistory::new(DID);
+        let claimed = claim(&mut history, &device, &host);
+        let hostile = history.push(&[&device, &host], "evil.test", &host);
+        history.relabel(&claimed, "bafy_other");
+        assert!(matches!(
+            undo(&core, &history, &hostile).await,
+            Err(RecoveryError::UndoUndetermined { .. })
+        ));
+
+        // The first operation of all has nothing before it.
+        let log = crypto::parse_audit_log(&history.json()).unwrap();
+        assert!(matches!(
+            find_fork_point(&log, &log[0].cid, &[], &DidKeyUri(device.id)),
+            Err(RecoveryError::UndoUndetermined { .. })
+        ));
+    }
+
+    /// An account from the directory's early days starts with a differently shaped operation.
+    #[test]
+    fn a_claim_on_a_legacy_genesis_can_be_restored() {
+        let (_core, device, host) = claimed();
+        let mut history = PlcHistory::new(DID);
+        let claim = claim(&mut history, &device, &host);
+        let hostile = history.push(&[&device, &host], "evil.test", &host);
+        let mut log = crypto::parse_audit_log(&history.json()).unwrap();
+        log[0].operation = serde_json::json!({
+            "type": "create", "signingKey": host.id, "recoveryKey": PlcKey::generate().id,
+            "handle": "a.test", "service": "https://pds.test", "prev": null, "sig": "x",
+        });
+
+        let fork = find_fork_point(&log, &hostile, &[], &DidKeyUri(device.id)).expect("fork");
+        assert_eq!(fork.entry.cid, claim);
+    }
+
+    /// A demoted device key and a swapped signing key both show in the before/after.
+    #[tokio::test]
+    async fn key_order_and_signing_key_changes_are_shown() {
+        let (core, device, host) = claimed();
+        let mut history = PlcHistory::new(DID);
+        claim(&mut history, &device, &host);
+        let hostile = history.push(&[&host, &device], "a.test", &host);
+
+        let undo = undo(&core, &history, &hostile).await.expect("override");
+        assert!(undo.details.key_order_restored);
+        assert_eq!(undo.details.handle_change, None);
+        assert_eq!(
+            undo.details.changed_verification_methods,
+            [ValueChange {
+                id: "atproto".into(),
+                old: Some(host.id),
+                new: Some(device.id),
+            }]
         );
     }
 }
