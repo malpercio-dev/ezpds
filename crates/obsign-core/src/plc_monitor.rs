@@ -25,7 +25,8 @@
 //! key: device-key-signed entries are authorized and silently consumed, anything else is
 //! an [`UnauthorizedChange`] (signer identified best-effort by `identify_signing_key`).
 //! An unauthorized change then *stands*, kept in the per-DID `plc-alerts` record and reported
-//! by every sweep until the directory nullifies it ([`standing_changes`]); the
+//! by every sweep until the directory nullifies it ([`standing_changes`]) or the user confirms it
+//! ([`crate::change_confirmation`]; the record keeps it, reporting leaves it out); the
 //! frontend's launch takeover is built on that.
 //!
 //! **Cadence.** `run_monitoring_loop` is spawned once in `lib.rs::setup()`: skips the
@@ -54,6 +55,7 @@
 //! Serialization: the status/history types are camelCase, `MonitorError` is
 //! `SCREAMING_SNAKE_CASE`, `SweepTrigger` is lowercase; TypeScript counterparts must match.
 
+use crate::change_confirmation::{split_confirmed, stored_confirmations, ChangeReview};
 use chrono::{DateTime, SecondsFormat, Utc};
 use crypto::{
     diff_audit_logs, parse_audit_log, verify_plc_operation, verify_plc_tombstone_op, AuditEntry,
@@ -80,6 +82,10 @@ pub struct UnauthorizedChange {
     /// Never serialized, so a change read back from the store is not new.
     #[serde(skip)]
     pub is_new: bool,
+    /// What it changed. Worked out from the current log on every read, never stored; `None` if
+    /// the log doesn't show it.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ChangeReview>,
 }
 
 /// Result of checking a single identity's PLC status.
@@ -233,15 +239,14 @@ pub(crate) fn absorb_log(
     }
 }
 
-/// The CIDs of `did`'s open alarms, once `log_json` is classified. For a caller about to sign
+/// `did`'s open alarms, oldest first, once `log_json` is classified. For a caller about to sign
 /// on the strength of the answer, so unlike [`absorb_log`] it fails.
 pub(crate) fn open_alarms(
     core: &crate::oauth::Core,
     did: &str,
     log_json: &str,
-) -> Result<Vec<String>, MonitorError> {
-    let changes = classify_and_notify(core, did, log_json, &[])?;
-    Ok(changes.into_iter().map(|c| c.cid).collect())
+) -> Result<Vec<UnauthorizedChange>, MonitorError> {
+    classify_and_notify(core, did, log_json, &[])
 }
 
 /// [`classify_log`] outside a sweep. Notifies at once: the next sweep reports the change as
@@ -260,7 +265,8 @@ fn classify_and_notify(
 }
 
 /// Classify the entries of `log_json` missing from the cached log, fold them into the standing
-/// record, then advance the cache. The only writer of either. Returns the standing changes.
+/// record, then advance the cache. The only writer of either. Returns the standing changes the
+/// user hasn't confirmed ([`crate::change_confirmation`]).
 ///
 /// With nothing cached yet, the history up to the operation that brought in this device's key
 /// (a claim or a recovery) is accepted: it predates this device. If no operation ever listed the
@@ -325,13 +331,15 @@ fn classify_log(
         unauthorized_changes(&new_entries, &current_entries, &device_key()?, expected)?
     };
 
-    let previous = match store.get_plc_alerts(did).map_err(store_error)? {
-        Some(json) => serde_json::from_str(&json).unwrap_or_else(|e| {
-            tracing::warn!(did, error = %e, "unreadable standing PLC alerts, treating as none");
+    let reported = |standing| {
+        // The alarm shows unless a confirmation is there and verifies.
+        let confirmations = stored_confirmations(core, did).unwrap_or_else(|e| {
+            tracing::warn!(did, error = %e, "couldn't read confirmed changes, reporting them all");
             Vec::new()
-        }),
-        None => Vec::new(),
+        });
+        split_confirmed(core, did, standing, &current_entries, &confirmations).0
     };
+    let previous = stored_changes(core, did).map_err(store_error)?;
     let standing = standing_changes(&previous, found, &current_entries);
 
     // The standing set is written before the cache advances: a change the cache has
@@ -347,7 +355,7 @@ fn classify_log(
             });
         if let Err(e) = stored {
             tracing::warn!(did, error = %e, "failed to store standing PLC alerts; audit-log cache left unchanged");
-            return Ok(Some(standing));
+            return Ok(Some(reported(standing)));
         }
     }
 
@@ -357,7 +365,21 @@ fn classify_log(
         }
     }
 
-    Ok(Some(standing))
+    Ok(Some(reported(standing)))
+}
+
+/// The standing record as stored, confirmed changes included. An unreadable one is empty.
+pub(crate) fn stored_changes(
+    core: &crate::oauth::Core,
+    did: &str,
+) -> Result<Vec<UnauthorizedChange>, crate::identity_store::IdentityStoreError> {
+    Ok(match core.identities().get_plc_alerts(did)? {
+        Some(json) => serde_json::from_str(&json).unwrap_or_else(|e| {
+            tracing::warn!(did, error = %e, "unreadable standing PLC alerts, treating as none");
+            Vec::new()
+        }),
+        None => Vec::new(),
+    })
 }
 
 fn lists_rotation_key(entry: &AuditEntry, key: &str) -> bool {
@@ -392,6 +414,7 @@ fn unauthorized_changes(
             signing_key: identify_signing_key(current_entries, entry),
             operation: entry.operation.clone(),
             is_new: true,
+            review: None,
         });
     }
     Ok(unauthorized)
@@ -772,6 +795,7 @@ mod tests {
             signing_key: None,
             operation: serde_json::json!({}),
             is_new,
+            review: None,
         };
 
         // A change already reported: the UI still hears it stands, the user isn't re-notified.
@@ -799,6 +823,7 @@ mod tests {
             signing_key: Some("did:key:z6Mkhello".to_string()),
             operation: serde_json::json!({"type": "plc_operation"}),
             is_new: false,
+            review: None,
         };
 
         let json = serde_json::to_value(&change).expect("serialize");
@@ -821,6 +846,7 @@ mod tests {
             signing_key: None,
             operation: serde_json::json!({"type": "plc_operation"}),
             is_new: false,
+            review: None,
         };
 
         let json = serde_json::to_value(&change).expect("serialize");
@@ -852,6 +878,7 @@ mod tests {
             signing_key: Some("did:key:z6Mk".to_string()),
             operation: serde_json::json!({"type": "plc_operation"}),
             is_new: false,
+            review: None,
         };
 
         let status = IdentityStatus {
@@ -920,6 +947,7 @@ mod tests {
                     signing_key: None,
                     operation: serde_json::json!({}),
                     is_new: false,
+                    review: None,
                 })
                 .collect(),
         }

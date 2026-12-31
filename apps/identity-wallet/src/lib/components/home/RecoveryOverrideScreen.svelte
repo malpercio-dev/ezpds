@@ -105,7 +105,7 @@
       signedOp.diff.changedServices.length === 0 &&
       signedOp.handleChange === null &&
       signedOp.changedVerificationMethods.length === 0 &&
-      !signedOp.keyOrderRestored
+      !signedOp.keyOrderChanged
   );
 
   // Hold-to-override: a deliberate, irreversible confirmation gesture.
@@ -227,7 +227,7 @@
               value={beforeAfter(method)}
             />
           {/each}
-          {#if signedOp.keyOrderRestored}
+          {#if signedOp.keyOrderChanged}
             <DiffRow variant="restore" title="Restore the order of your keys" />
           {/if}
         {/if}

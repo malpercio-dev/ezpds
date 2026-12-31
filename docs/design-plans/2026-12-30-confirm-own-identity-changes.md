@@ -53,8 +53,9 @@ outrank the attacker's key there, or the override is refused with an accurate me
 
 *Built as:* `recovery::find_fork_point`. The 72 hours are checked on the first operation being undone,
 which is what the directory judges, not only on the disputed one. The undo screen's before/after also
-gained the handle, signing key and key order here (`RestoredDetails`) rather than in slice 3, because
-undoing a handle change showed as no change. Slice 3 can move them into `OpDiff`.
+gained the handle, signing key and key order here (`ChangeDetails`) rather than in slice 3, because
+undoing a handle change showed as no change. Slice 3 kept them out of `OpDiff` and reuses
+both for the alarm.
 
 **2. The wallet's own operations can swallow an attack.** The monitor looks only at entries missing
 from its cached log. Ten other call sites (`store_plc_log` in the handle, re-key, recovery, repair,
@@ -131,6 +132,11 @@ once dropped it could never be raised again. Kept, a lost or invalid confirmatio
 Two records also mean a sweep and a confirmation running together can't overwrite each other.
 `remove_identity` has to delete the new record too. A later unrecognised operation has a new CID, so it
 still alarms, sends a notification and takes over the next launch.
+
+*Built as:* `change_confirmation.rs`. Each open alarm also carries a `review` (its kind and
+before/after), worked out from the log on every sweep and never stored. A confirmation is checked
+against the current device key, so recovering the identity onto a new key brings confirmed alarms back.
+Those operations don't list the new key, so they can't be confirmed again.
 
 ### Preventing the alarm
 
@@ -212,7 +218,7 @@ works.
 |---|---|---|
 | 1 | Fix: classify new entries before any flow advances the cached log (built) | ~250 lines |
 | 2 | Fix: undo works on a claimed identity, and stops at the right operation (built) | ~200 lines |
-| 3 | Core: change classification, confirmation record, confirm and withdraw commands | ~400 lines |
+| 3 | Core: change classification, confirmation record, confirm and withdraw commands (built) | ~400 lines |
 | 4 | Screens: per-change copy, confirm step, "Changes you confirmed", harness scenarios | ~450 lines |
 | 5 | Prevention: the handle hint and the expected-change record | ~150 lines |
 

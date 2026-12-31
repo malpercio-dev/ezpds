@@ -177,6 +177,12 @@ pub fn plc_alerts_account(did: &str) -> String {
     format!("{did}:plc-alerts")
 }
 
+/// Returns the Keychain account name for the changes to a DID its user confirmed
+/// (`change_confirmation`).
+pub fn plc_acks_account(did: &str) -> String {
+    format!("{did}:plc-acks")
+}
+
 /// Returns the Keychain account name for a DID's OAuth tokens.
 pub fn oauth_tokens_account(did: &str) -> String {
     format!("{did}:oauth-tokens")
@@ -408,6 +414,7 @@ impl<'a> IdentityStore<'a> {
             did_doc_account(did),
             plc_log_account(did),
             plc_alerts_account(did),
+            plc_acks_account(did),
             oauth_tokens_account(did),
             recovery_signing_key_account(did),
             delegation_seed_account(did),
@@ -577,6 +584,19 @@ impl<'a> IdentityStore<'a> {
     /// are stored; `Err(IdentityNotFound)` if the DID is not registered.
     pub fn get_plc_alerts(&self, did: &str) -> Result<Option<String>, IdentityStoreError> {
         self.get_text(did, &plc_alerts_account(did), "PLC alerts")
+    }
+
+    /// Store the changes to a managed identity its user confirmed, as opaque JSON.
+    ///
+    /// Returns `Err(IdentityNotFound)` if the DID is not registered.
+    pub fn store_plc_acks(&self, did: &str, json: &str) -> Result<(), IdentityStoreError> {
+        self.store_text(did, &plc_acks_account(did), json)
+    }
+
+    /// Retrieve the changes to a managed identity its user confirmed. `Ok(None)` if none are
+    /// stored; `Err(IdentityNotFound)` if the DID is not registered.
+    pub fn get_plc_acks(&self, did: &str) -> Result<Option<String>, IdentityStoreError> {
+        self.get_text(did, &plc_acks_account(did), "PLC confirmations")
     }
 
     /// Store `text` under a managed identity's per-DID `account`.
@@ -1497,6 +1517,7 @@ mod tests {
         assert!(store.store_did_doc(did, doc).is_ok());
         assert!(store.store_plc_log(did, log).is_ok());
         assert!(store.store_plc_alerts(did, log).is_ok());
+        assert!(store.store_plc_acks(did, log).is_ok());
 
         // Record the device key before removal so we can verify cleanup.
         let key_before = store
@@ -1511,6 +1532,7 @@ mod tests {
         assert!(store.get_did_doc(did).unwrap().is_none());
         assert!(store.get_plc_log(did).unwrap().is_none());
         assert!(store.get_plc_alerts(did).unwrap().is_none());
+        assert!(store.get_plc_acks(did).unwrap().is_none());
 
         // A new device key should be generated (different from the old one),
         // proving the old key material was cleaned up.

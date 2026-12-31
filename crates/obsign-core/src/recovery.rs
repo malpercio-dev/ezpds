@@ -46,24 +46,24 @@ pub struct SignedRecoveryOp {
     pub diff: OpDiff,
     /// What it changes that `diff` doesn't cover.
     #[serde(flatten)]
-    pub details: RestoredDetails,
+    pub details: ChangeDetails,
     /// The signed PLC operation JSON, ready to POST to plc.directory.
     pub signed_op: serde_json::Value,
 }
 
-/// The parts of an override's before/after that [`OpDiff`] has no field for.
+/// The parts of an operation's before/after that [`OpDiff`] has no field for.
 #[derive(Debug, Default, PartialEq, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-pub struct RestoredDetails {
-    /// The handle, if the override changes it.
+pub struct ChangeDetails {
+    /// The handle, if it changes.
     pub handle_change: Option<ValueChange>,
-    /// Verification methods (the signing key among them) the override changes.
+    /// Verification methods (the signing key among them) that change.
     pub changed_verification_methods: Vec<ValueChange>,
     /// Rotation keys present before and after swap rank.
-    pub key_order_restored: bool,
+    pub key_order_changed: bool,
 }
 
-/// One value before and after an override. `None` means absent.
+/// One value before and after. `None` means absent.
 #[derive(Debug, PartialEq, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ValueChange {
@@ -146,18 +146,8 @@ pub fn find_fork_point<'a>(
         .ok_or_else(|| undetermined("no accepted operation before the change"))?;
     let (entry, first_undone) = (live[fork], live[fork + 1]);
 
-    // Only the identity's first operation is signed by a key it lists itself.
-    let signers: Vec<DidKeyUri> = rotation_keys(live[fork.saturating_sub(1)])
-        .into_iter()
-        .map(DidKeyUri)
-        .collect();
-    let state = crypto::verify_plc_operation(&entry.operation.to_string(), &signers)
+    let state = read_operation(&live, fork)
         .map_err(|e| undetermined(&format!("could not read the operation to go back to: {e}")))?;
-    if state.cid != entry.cid {
-        return Err(undetermined(
-            "the operation to go back to does not match its CID",
-        ));
-    }
 
     let signer = crate::plc_monitor::signer_rank(first_undone, &state.rotation_keys)
         .ok_or_else(|| undetermined("could not tell which key signed the change"))?;
@@ -169,6 +159,25 @@ pub fn find_fork_point<'a>(
         }),
         _ => Err(RecoveryError::DeviceKeyOutranked),
     }
+}
+
+/// The state set by the operation at `index` of a log's `live` operations, checked: signed by a key
+/// the one before lists, and served under its own CID.
+pub(crate) fn read_operation(
+    live: &[&AuditEntry],
+    index: usize,
+) -> Result<crypto::VerifiedPlcOp, String> {
+    // Only the identity's first operation is signed by a key it lists itself.
+    let signers: Vec<DidKeyUri> = rotation_keys(live[index.saturating_sub(1)])
+        .into_iter()
+        .map(DidKeyUri)
+        .collect();
+    let state = crypto::verify_plc_operation(&live[index].operation.to_string(), &signers)
+        .map_err(|e| e.to_string())?;
+    if state.cid != live[index].cid {
+        return Err("it does not match its CID".to_string());
+    }
+    Ok(state)
 }
 
 /// An operation's rotation keys, highest rank first. The legacy `create` genesis names its two
@@ -186,13 +195,24 @@ fn rotation_keys(entry: &AuditEntry) -> Vec<String> {
 
 const RECOVERY_WINDOW_HOURS: i64 = 72;
 
-/// The state of a single PLC operation, as a recovery diff compares it.
+/// The state of a single PLC operation, as a diff compares it.
 #[derive(Default)]
 pub struct OpState {
     pub rotation_keys: Vec<String>,
     pub services: BTreeMap<String, PlcService>,
     pub also_known_as: Vec<String>,
     pub verification_methods: BTreeMap<String, String>,
+}
+
+impl From<crypto::VerifiedPlcOp> for OpState {
+    fn from(op: crypto::VerifiedPlcOp) -> Self {
+        Self {
+            rotation_keys: op.rotation_keys,
+            services: op.services,
+            also_known_as: op.also_known_as,
+            verification_methods: op.verification_methods,
+        }
+    }
 }
 
 /// Reads the current (unauthorized) state from the tip of the audit log.
@@ -228,6 +248,9 @@ pub fn current_state_from_audit_log(audit_log: &[AuditEntry]) -> OpState {
 /// present now but not in the fork point is `removed` (the recovery drops the
 /// attacker's key), and a service is reported only when it is genuinely added,
 /// removed, or its endpoint changes — unchanged services are omitted.
+///
+/// [`crate::change_confirmation`] uses it the other way round, with the state before an
+/// unrecognised operation as `current` and the operation itself as `fork_point_state`.
 ///
 /// `current`: the current (unauthorized) state, from the tip of the audit log
 /// `fork_point_state`: the VerifiedPlcOp at the fork point (state to restore)
@@ -296,10 +319,10 @@ pub fn build_op_diff(
 }
 
 /// The rest of the before/after: handle, verification methods and rotation-key order.
-pub fn restored_details(
+pub fn change_details(
     current: &OpState,
     fork_point_state: &crypto::VerifiedPlcOp,
-) -> RestoredDetails {
+) -> ChangeDetails {
     let change = |id: &str, old: Option<String>, new: Option<String>| {
         (old != new).then(|| ValueChange {
             id: id.to_string(),
@@ -321,7 +344,7 @@ pub fn restored_details(
     let ids: BTreeSet<&String> = old_methods.keys().chain(new_methods.keys()).collect();
     let (old_keys, new_keys) = (&current.rotation_keys, &fork_point_state.rotation_keys);
 
-    RestoredDetails {
+    ChangeDetails {
         handle_change: change(
             "handle",
             handle(&current.also_known_as),
@@ -337,7 +360,7 @@ pub fn restored_details(
                 )
             })
             .collect(),
-        key_order_restored: old_keys
+        key_order_changed: old_keys
             .iter()
             .filter(|k| new_keys.contains(k))
             .ne(new_keys.iter().filter(|k| old_keys.contains(k))),
@@ -411,11 +434,13 @@ pub async fn build_recovery_override(
 
     // 4. Identify the fork point. The log is classified first, so an unauthorized operation
     //    no sweep has seen yet can't be mistaken for accepted history.
-    let open_alarms = crate::plc_monitor::open_alarms(core, did, &audit_log_json).map_err(|e| {
-        RecoveryError::UndoUndetermined {
+    let open_alarms: Vec<String> = crate::plc_monitor::open_alarms(core, did, &audit_log_json)
+        .map_err(|e| RecoveryError::UndoUndetermined {
             message: format!("Failed to classify the audit log: {e}"),
-        }
-    })?;
+        })?
+        .into_iter()
+        .map(|c| c.cid)
+        .collect();
     let fork = find_fork_point(
         &audit_log,
         unauthorized_op_cid,
@@ -433,7 +458,7 @@ pub async fn build_recovery_override(
     //    true before/after rather than the whole restored state as "added".
     let current_state = current_state_from_audit_log(&audit_log);
     let diff = build_op_diff(&current_state, &fork.state, &fork.entry.cid);
-    let details = restored_details(&current_state, &fork.state);
+    let details = change_details(&current_state, &fork.state);
 
     // 6. Sign with the per-DID device key.
     //    On macOS/simulator: read private key bytes from Keychain, sign with P-256.
@@ -913,7 +938,7 @@ mod tests {
                 changed_services: vec![],
                 prev_cid: Some("bafy_cid".to_string()),
             },
-            details: RestoredDetails::default(),
+            details: ChangeDetails::default(),
             signed_op: serde_json::json!({
                 "type": "plc_operation",
                 "sig": "test_sig"
@@ -929,7 +954,7 @@ mod tests {
         );
 
         assert!(
-            json.get("keyOrderRestored").is_some(),
+            json.get("keyOrderChanged").is_some(),
             "details are flattened"
         );
 
@@ -1152,13 +1177,13 @@ mod tests {
             .expect("signed by the device key");
         assert_eq!(
             undo.details,
-            RestoredDetails {
+            ChangeDetails {
                 handle_change: Some(ValueChange {
                     id: "handle".into(),
                     old: Some("evil.test".into()),
                     new: Some("a.test".into()),
                 }),
-                ..RestoredDetails::default()
+                ..ChangeDetails::default()
             }
         );
     }
@@ -1295,7 +1320,7 @@ mod tests {
         let hostile = history.push(&[&host, &device], "a.test", &host);
 
         let undo = undo(&core, &history, &hostile).await.expect("override");
-        assert!(undo.details.key_order_restored);
+        assert!(undo.details.key_order_changed);
         assert_eq!(undo.details.handle_change, None);
         assert_eq!(
             undo.details.changed_verification_methods,

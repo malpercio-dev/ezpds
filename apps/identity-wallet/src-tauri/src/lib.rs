@@ -20,6 +20,7 @@ pub use obsign_core::app_passwords;
 /// always had.
 pub use obsign_core::backup_policy as bg_backup;
 pub use obsign_core::blob_backup;
+pub use obsign_core::change_confirmation;
 pub use obsign_core::claim;
 mod commands;
 pub use obsign_core::device_key;

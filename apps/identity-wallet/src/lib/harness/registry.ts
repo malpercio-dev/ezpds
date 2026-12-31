@@ -693,7 +693,7 @@ export function buildRegistry(state: WalletState): Registry {
         },
         handleChange: { id: 'handle', old: 'changed.example.com', new: identity?.handle ?? null },
         changedVerificationMethods: [],
-        keyOrderRestored: false,
+        keyOrderChanged: false,
         signedOp: { type: 'plc_operation', recovery: true, did: identity?.did },
       };
     },
