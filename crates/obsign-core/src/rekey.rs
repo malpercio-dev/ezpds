@@ -589,11 +589,7 @@ pub async fn submit_rekey(core: &crate::oauth::Core, did: &str) -> Result<RekeyR
         .fetch_audit_log(did)
         .await
         .map_err(|e| SharedFailure::from_plc_fetch("failed to fetch updated audit log", e))?;
-    store
-        .store_plc_log(did, &updated_log)
-        .map_err(|e| RekeyError::ShareStorageFailed {
-            message: format!("failed to cache updated PLC log: {e}"),
-        })?;
+    crate::plc_monitor::absorb_log(core, did, &updated_log, &[]);
     let did_doc = core
         .pds_client()
         .fetch_plc_data_document(did)

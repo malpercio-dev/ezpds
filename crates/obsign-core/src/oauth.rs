@@ -86,6 +86,8 @@ pub struct Core {
     /// rotation epilogue persists its own durable Keychain record.
     /// Uses tokio::sync::Mutex because recovery commands hold the lock across .await points.
     pub share_recovery_state: tokio::sync::Mutex<Option<crate::share_recovery::ShareRecoveryState>>,
+    /// Held while the PLC monitor reads and rewrites an identity's cached log and alerts.
+    plc_log_lock: std::sync::Mutex<()>,
     /// The running app's bundle identifier (the APNs topic), set once by the shell at startup.
     app_identifier: OnceLock<String>,
 }
@@ -104,6 +106,7 @@ impl Core {
             migration_state: tokio::sync::Mutex::new(None),
             orchestration_state: tokio::sync::Mutex::new(None),
             share_recovery_state: tokio::sync::Mutex::new(None),
+            plc_log_lock: std::sync::Mutex::new(()),
             app_identifier: OnceLock::new(),
         }
     }
@@ -151,6 +154,12 @@ impl Core {
         let mut core = Self::new(self.platform.clone());
         core.pds_client = pds_client;
         core
+    }
+
+    pub(crate) fn plc_log_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.plc_log_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The key store's accessors.

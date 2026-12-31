@@ -12,14 +12,15 @@
 //! as "no news" (`IdentityScreen`'s `absorb`, `IdentityListHome`'s `toAlertMap`), and
 //! `$lib/identity-status`'s `isVerified` must short-circuit `did:web` to verified or the
 //! screen's pessimistic initial `plcVerified = false` is never corrected. The browser
-//! harness's `check_identity_status` fake mirrors the omission.
+//! harness's `check_identity_status` fake mirrors the omission. An identity whose claim or
+//! recovery hasn't finished is omitted too, which leaves its screen unverified.
 //!
 //! **Degradation contract.** `check_for_changes` returns `Err` when plc.directory is
 //! unreachable or the log unparseable; `check_all` absorbs it — `tracing::warn`, that
 //! identity reported `check_failed: true`, sweep continues. One unreachable identity never
 //! costs the others their check, and a failed check never masquerades as a clean one.
 //! `check_for_changes` diffs the current audit log against the Keychain-cached copy
-//! (updated via `store_plc_log` after processing, so later cycles see only newer entries)
+//! (advanced only by [`classify_log`], for sweeps and for the wallet's own flows alike)
 //! and classifies each new entry by verifying its signature against the per-DID device
 //! key: device-key-signed entries are authorized and silently consumed, anything else is
 //! an [`UnauthorizedChange`] (signer identified best-effort by `identify_signing_key`).
@@ -151,7 +152,13 @@ impl<'a> PlcMonitor<'a> {
                 continue;
             }
             match self.check_for_changes(did).await {
-                Ok(unauthorized) => {
+                Ok(None) => {
+                    tracing::debug!(
+                        did = did.as_str(),
+                        "claim or recovery unfinished; omitted from the sweep"
+                    );
+                }
+                Ok(Some(unauthorized)) => {
                     statuses.push(IdentityStatus {
                         did: did.clone(),
                         check_failed: false,
@@ -171,10 +178,12 @@ impl<'a> PlcMonitor<'a> {
         Ok(statuses)
     }
 
+    /// The unauthorized changes standing for `did`, or `None` if this device never held the
+    /// identity (see [`classify_log`]).
     pub async fn check_for_changes(
         &self,
         did: &str,
-    ) -> Result<Vec<UnauthorizedChange>, MonitorError> {
+    ) -> Result<Option<Vec<UnauthorizedChange>>, MonitorError> {
         // Fetch current audit log
         let current_log_json = self
             .core
@@ -199,129 +208,184 @@ impl<'a> PlcMonitor<'a> {
                 }
             })?;
 
-        // Parse current log
-        let current_entries = parse_audit_log(&current_log_json).map_err(|e| {
-            tracing::warn!(did, error = %e, "failed to parse audit log");
-            MonitorError::ParseError {
-                message: e.to_string(),
-            }
-        })?;
-
-        // Load cached log
-        let store = self.core.identities();
-        let cached_entries = match store.get_plc_log(did) {
-            Ok(Some(cached_json)) => match parse_audit_log(&cached_json) {
-                Ok(entries) => entries,
-                Err(e) => {
-                    tracing::warn!(did, error = %e, "Failed to parse cached audit log, treating as empty");
-                    vec![]
-                }
-            },
-            Ok(None) => vec![],
-            Err(e) => {
-                return Err(MonitorError::IdentityStoreError {
-                    message: e.to_string(),
-                });
-            }
-        };
-
-        let new_entries = diff_audit_logs(&cached_entries, &current_entries);
-        let found = if new_entries.is_empty() {
-            Vec::new()
-        } else {
-            self.classify(did, &new_entries, &current_entries)?
-        };
-
-        let previous = match store.get_plc_alerts(did) {
-            Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_else(|e| {
-                tracing::warn!(did, error = %e, "unreadable standing PLC alerts, treating as none");
-                Vec::new()
-            }),
-            Ok(None) => Vec::new(),
-            Err(e) => {
-                return Err(MonitorError::IdentityStoreError {
-                    message: e.to_string(),
-                })
-            }
-        };
-        let standing = standing_changes(&previous, found, &current_entries);
-
-        // The standing set is written before the cache advances: a change the cache has
-        // consumed but the store never held would never be reported again. So if the write
-        // fails, the cache stays put and the next sweep finds the change afresh.
-        if standing != previous {
-            let stored = serde_json::to_string(&standing)
-                .map_err(|e| e.to_string())
-                .and_then(|json| {
-                    store
-                        .store_plc_alerts(did, &json)
-                        .map_err(|e| e.to_string())
-                });
-            if let Err(e) = stored {
-                tracing::warn!(did, error = %e, "failed to store standing PLC alerts; audit-log cache left unchanged");
-                return Ok(standing);
-            }
-        }
-
-        if !new_entries.is_empty() {
-            if let Err(e) = store.store_plc_log(did, &current_log_json) {
-                tracing::warn!(did, error = %e, "failed to update cached audit log, changes may be re-detected next cycle");
-            }
-        }
-
-        Ok(standing)
-    }
-
-    /// The new entries the device key did not sign, each marked new.
-    fn classify(
-        &self,
-        did: &str,
-        new_entries: &[AuditEntry],
-        current_entries: &[AuditEntry],
-    ) -> Result<Vec<UnauthorizedChange>, MonitorError> {
-        let device_key = self
-            .core
-            .identities()
-            .get_or_create_device_key(did)
-            .map_err(|e| MonitorError::IdentityStoreError {
-                message: e.to_string(),
-            })?;
-        let device_key_uri = DidKeyUri(device_key.key_id);
-
-        let mut unauthorized = Vec::new();
-        for entry in new_entries {
-            let op_json =
-                serde_json::to_string(&entry.operation).map_err(|e| MonitorError::ParseError {
-                    message: e.to_string(),
-                })?;
-
-            if verify_plc_operation(&op_json, std::slice::from_ref(&device_key_uri)).is_ok() {
-                continue;
-            }
-
-            unauthorized.push(UnauthorizedChange {
-                cid: entry.cid.clone(),
-                created_at: entry.created_at.clone(),
-                signing_key: identify_signing_key(&op_json, current_entries, entry),
-                operation: entry.operation.clone(),
-                is_new: true,
-            });
-        }
-        Ok(unauthorized)
+        classify_log(self.core, did, &current_log_json, &[])
     }
 }
 
+/// Advance the cached audit log after one of the wallet's own operations, classifying what is
+/// new first, so a hostile operation that landed just before ours still raises its alarm. Every
+/// flow that re-reads the log goes through here. `expected` names (by CID) operations this
+/// device asked for but didn't sign.
+///
+/// Never fails the caller, whose operation has already landed: on an error the cache stays
+/// where it was, so the next sweep classifies the same entries.
+pub(crate) fn absorb_log(
+    core: &crate::oauth::Core,
+    did: &str,
+    log_json: &str,
+    expected: &[String],
+) {
+    match classify_log(core, did, log_json, expected) {
+        // Notify now: the next sweep reports the change as standing, not new.
+        Ok(Some(changes)) if changes.iter().any(|c| c.is_new) => {
+            core.notify(PLC_ALERT_TITLE, PLC_ALERT_BODY);
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!(did, error = %e, "could not classify the audit log after an operation; left for the next sweep");
+        }
+    }
+}
+
+/// Classify the entries of `log_json` missing from the cached log, fold them into the standing
+/// record, then advance the cache. The only writer of either. Returns the standing changes.
+///
+/// With nothing cached yet, the history up to the operation that brought in this device's key
+/// (a claim or a recovery) is accepted: it predates this device. If no operation ever listed the
+/// key, a claim or recovery is unfinished or abandoned. There is nothing to protect yet, so the
+/// result is `None` and nothing is stored.
+fn classify_log(
+    core: &crate::oauth::Core,
+    did: &str,
+    log_json: &str,
+    expected: &[String],
+) -> Result<Option<Vec<UnauthorizedChange>>, MonitorError> {
+    let store_error =
+        |e: crate::identity_store::IdentityStoreError| MonitorError::IdentityStoreError {
+            message: e.to_string(),
+        };
+    let current_entries = parse_audit_log(log_json).map_err(|e| {
+        tracing::warn!(did, error = %e, "failed to parse audit log");
+        MonitorError::ParseError {
+            message: e.to_string(),
+        }
+    })?;
+
+    // A sweep and a flow can get here together; interleaved writes could pair one's advanced
+    // cache with the other's alerts, losing a change.
+    let _guard = core.plc_log_lock();
+    let store = core.identities();
+    // Read only when there is something to classify: a sweep with nothing new must keep reporting
+    // standing changes even if the device key is unusable.
+    let device_key = || {
+        store
+            .get_or_create_device_key(did)
+            .map(|key| DidKeyUri(key.key_id))
+            .map_err(store_error)
+    };
+
+    let cached = store.get_plc_log(did).map_err(store_error)?;
+    let new_entries = match &cached {
+        Some(json) => {
+            let cached_entries = parse_audit_log(json).unwrap_or_else(|e| {
+                tracing::warn!(did, error = %e, "Failed to parse cached audit log, treating as empty");
+                Vec::new()
+            });
+            diff_audit_logs(&cached_entries, &current_entries)
+        }
+        None if current_entries.is_empty() => Vec::new(),
+        None => {
+            let key = device_key()?;
+            match current_entries
+                .iter()
+                .position(|e| lists_rotation_key(e, &key.0))
+            {
+                // The identity started with this device's key: nothing predates it.
+                Some(0) => current_entries.clone(),
+                Some(enrolled) => current_entries[enrolled + 1..].to_vec(),
+                None => return Ok(None),
+            }
+        }
+    };
+    let found = if new_entries.is_empty() {
+        Vec::new()
+    } else {
+        unauthorized_changes(&new_entries, &current_entries, &device_key()?, expected)?
+    };
+
+    let previous = match store.get_plc_alerts(did).map_err(store_error)? {
+        Some(json) => serde_json::from_str(&json).unwrap_or_else(|e| {
+            tracing::warn!(did, error = %e, "unreadable standing PLC alerts, treating as none");
+            Vec::new()
+        }),
+        None => Vec::new(),
+    };
+    let standing = standing_changes(&previous, found, &current_entries);
+
+    // The standing set is written before the cache advances: a change the cache has
+    // consumed but the store never held would never be reported again. So if the write
+    // fails, the cache stays put and the next sweep finds the change afresh.
+    if standing != previous {
+        let stored = serde_json::to_string(&standing)
+            .map_err(|e| e.to_string())
+            .and_then(|json| {
+                store
+                    .store_plc_alerts(did, &json)
+                    .map_err(|e| e.to_string())
+            });
+        if let Err(e) = stored {
+            tracing::warn!(did, error = %e, "failed to store standing PLC alerts; audit-log cache left unchanged");
+            return Ok(Some(standing));
+        }
+    }
+
+    if !new_entries.is_empty() || (cached.is_none() && !current_entries.is_empty()) {
+        if let Err(e) = store.store_plc_log(did, log_json) {
+            tracing::warn!(did, error = %e, "failed to update cached audit log, changes may be re-detected next cycle");
+        }
+    }
+
+    Ok(Some(standing))
+}
+
+fn lists_rotation_key(entry: &AuditEntry, key: &str) -> bool {
+    entry.operation["rotationKeys"]
+        .as_array()
+        .is_some_and(|keys| keys.iter().any(|k| k == key))
+}
+
+/// The new entries neither signed by the device key nor `expected`, each marked new.
+fn unauthorized_changes(
+    new_entries: &[AuditEntry],
+    current_entries: &[AuditEntry],
+    device_key: &DidKeyUri,
+    expected: &[String],
+) -> Result<Vec<UnauthorizedChange>, MonitorError> {
+    let mut unauthorized = Vec::new();
+    for entry in new_entries {
+        let op_json =
+            serde_json::to_string(&entry.operation).map_err(|e| MonitorError::ParseError {
+                message: e.to_string(),
+            })?;
+
+        if expected.contains(&entry.cid)
+            || verify_plc_operation(&op_json, std::slice::from_ref(device_key)).is_ok()
+        {
+            continue;
+        }
+
+        unauthorized.push(UnauthorizedChange {
+            cid: entry.cid.clone(),
+            created_at: entry.created_at.clone(),
+            signing_key: identify_signing_key(&op_json, current_entries, entry),
+            operation: entry.operation.clone(),
+            is_new: true,
+        });
+    }
+    Ok(unauthorized)
+}
+
 /// The unauthorized changes standing for one identity after a sweep: the earlier ones, then
-/// this sweep's `found`, keeping each only while its operation is in the directory's `log`
-/// and not nullified. A successful override nullifies the operation, which is what ends an
-/// alarm; an expired recovery window does not. A found change already standing stays as it
-/// was, not new.
+/// this sweep's `found`, keeping each until the directory's `log` shows its operation nullified.
+/// A successful override nullifies the operation, which is what ends an alarm; an expired
+/// recovery window does not, and neither does a `log` fetched before the operation landed. A
+/// found change already standing stays as it was, not new.
 fn standing_changes(
     previous: &[UnauthorizedChange],
     found: Vec<UnauthorizedChange>,
     log: &[AuditEntry],
 ) -> Vec<UnauthorizedChange> {
-    let live = |cid: &str| log.iter().any(|e| e.cid == cid && !e.nullified);
+    let live = |cid: &str| !log.iter().any(|e| e.cid == cid && e.nullified);
     let mut standing: Vec<UnauthorizedChange> =
         previous.iter().filter(|c| live(&c.cid)).cloned().collect();
     for change in found {
@@ -662,6 +726,7 @@ pub async fn check_identity_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plc_history::{PlcHistory, PlcKey};
 
     /// The UI hears about every sweep with an operation the device key did not sign standing;
     /// the system notification, only about one that found a new one.
@@ -1103,11 +1168,19 @@ mod tests {
         });
 
         // First call: new entry signed by device key → authorized → no alert
-        let changes = monitor.check_for_changes(did).await.expect("check failed");
+        let changes = monitor
+            .check_for_changes(did)
+            .await
+            .expect("check failed")
+            .expect("held identity");
         assert_eq!(changes.len(), 0, "Device-key-signed op should not alert");
 
         // Second call: cache updated, no new entries
-        let changes = monitor.check_for_changes(did).await.expect("check failed");
+        let changes = monitor
+            .check_for_changes(did)
+            .await
+            .expect("check failed")
+            .expect("held identity");
         assert_eq!(changes.len(), 0, "No new changes after cache update");
     }
 
@@ -1209,7 +1282,11 @@ mod tests {
                 .json_body(audit_log.clone());
         });
 
-        let changes = monitor.check_for_changes(did).await.expect("check failed");
+        let changes = monitor
+            .check_for_changes(did)
+            .await
+            .expect("check failed")
+            .expect("held identity");
         assert_eq!(
             changes.len(),
             0,
@@ -1261,7 +1338,11 @@ mod tests {
                 .json_body(audit_log);
         });
 
-        let changes = monitor.check_for_changes(did).await.expect("check failed");
+        let changes = monitor
+            .check_for_changes(did)
+            .await
+            .expect("check failed")
+            .expect("held identity");
         assert_eq!(changes.len(), 1, "Should detect one unauthorized change");
         assert_eq!(changes[0].cid, "bafy_ac62_genesis");
     }
@@ -1309,14 +1390,22 @@ mod tests {
         };
 
         let mut live = serve(log(false));
-        let first = monitor.check_for_changes(did).await.expect("first sweep");
+        let first = monitor
+            .check_for_changes(did)
+            .await
+            .expect("first sweep")
+            .expect("held identity");
         assert_eq!(first.len(), 1);
         assert!(
             first[0].is_new,
             "the sweep that finds a change reports it as new"
         );
 
-        let second = monitor.check_for_changes(did).await.expect("second sweep");
+        let second = monitor
+            .check_for_changes(did)
+            .await
+            .expect("second sweep")
+            .expect("held identity");
         assert_eq!(second.len(), 1, "a found change stands on the next sweep");
         assert_eq!(second[0].cid, "bafy_standing");
         assert!(!second[0].is_new, "a standing change is not news twice");
@@ -1326,7 +1415,8 @@ mod tests {
         let after = monitor
             .check_for_changes(did)
             .await
-            .expect("sweep after override");
+            .expect("sweep after override")
+            .expect("held identity");
         assert!(after.is_empty(), "a nullified change no longer stands");
     }
 
@@ -1375,7 +1465,11 @@ mod tests {
                 .json_body(audit_log);
         });
 
-        let changes = monitor.check_for_changes(did).await.expect("check failed");
+        let changes = monitor
+            .check_for_changes(did)
+            .await
+            .expect("check failed")
+            .expect("held identity");
         assert_eq!(changes.len(), 1);
         assert_eq!(
             changes[0].created_at, expected_timestamp,
@@ -1430,7 +1524,11 @@ mod tests {
                 .json_body(serde_json::json!([]));
         });
 
-        let changes = monitor.check_for_changes(did).await.expect("check failed");
+        let changes = monitor
+            .check_for_changes(did)
+            .await
+            .expect("check failed")
+            .expect("held identity");
         assert_eq!(changes.len(), 0, "Empty audit log should return no changes");
     }
 
@@ -1631,5 +1729,99 @@ mod tests {
             1,
             "Bob should have one alert"
         );
+    }
+
+    // ── Classification shared with the wallet's own flows ──────────────────────
+
+    /// A sweep that lands while a claim is unfinished, or after it was abandoned, has nothing
+    /// to report: this device never held the identity.
+    #[tokio::test]
+    async fn an_unfinished_claim_is_left_out_of_the_sweep() {
+        let core = &crate::test_support::core();
+        let did = "did:plc:unfinishedclaim";
+        PlcKey::device(core, did);
+        let host = PlcKey::generate();
+        let mut history = PlcHistory::new(did);
+        history.push(&[&host], "a.test", &host);
+        history.push(&[&host], "b.test", &host);
+
+        let (_server, core) = history.serve(core);
+        let statuses = PlcMonitor::new(&core).check_all().await.expect("sweep");
+        assert!(statuses.is_empty(), "flagged: {statuses:?}");
+    }
+
+    /// Once the claim lands, everything up to it is history the device accepted, however the
+    /// flow ended; anything after it is classified.
+    #[tokio::test]
+    async fn a_first_sweep_accepts_history_only_up_to_the_claim() {
+        let core = &crate::test_support::core();
+        let did = "did:plc:landedclaim";
+        let (device, host) = (PlcKey::device(core, did), PlcKey::generate());
+        let mut history = PlcHistory::new(did);
+        history.push(&[&host], "a.test", &host);
+        history.push(&[&device, &host], "a.test", &host);
+        let hostile = history.push(&[&device, &host], "evil.test", &host);
+
+        let (_server, core) = history.serve(core);
+        let statuses = PlcMonitor::new(&core).check_all().await.expect("sweep");
+        assert_eq!(cids(&statuses[0].unauthorized_changes), [hostile]);
+    }
+
+    /// The gap this refresh closes: a hostile operation followed by one of the wallet's own
+    /// still alarms on the next sweep, and notifies once.
+    #[tokio::test]
+    async fn a_flow_does_not_swallow_a_hostile_operation() {
+        let (core, fakes) = crate::test_support::core_with_fakes();
+        let did = "did:plc:swallowed";
+        let (device, host) = (PlcKey::device(&core, did), PlcKey::generate());
+        let mut history = PlcHistory::new(did);
+        history.push(&[&device, &host], "a.test", &device);
+        absorb_log(&core, did, &history.json(), &[]);
+        assert!(fakes.events.notifications().is_empty());
+
+        let hostile = history.push(&[&device, &host], "evil.test", &host);
+        history.push(&[&device, &host], "a.test", &device);
+        let (_server, core) = history.serve(&core);
+        crate::rotate_repo_key::refresh_cached_plc_state::<crate::failure::SharedFailure>(
+            &core,
+            did,
+            |message| crate::failure::SharedFailure::KeychainError { message },
+        )
+        .await
+        .expect("refresh");
+        assert_eq!(fakes.events.notifications().len(), 1);
+
+        let statuses = check_identity_status(&core).await.expect("sweep");
+        assert_eq!(cids(&statuses[0].unauthorized_changes), [hostile]);
+        assert_eq!(fakes.events.notifications().len(), 1);
+    }
+
+    /// A log that can't be classified leaves the cache alone, so the next sweep still alarms.
+    /// A sweep holding a log from before the change landed can't retire the alarm either.
+    #[tokio::test]
+    async fn neither_a_bad_log_nor_a_stale_one_loses_a_change() {
+        let core = &crate::test_support::core();
+        let did = "did:plc:keepsalarm";
+        let (device, host) = (PlcKey::device(core, did), PlcKey::generate());
+        let mut history = PlcHistory::new(did);
+        history.push(&[&device, &host], "a.test", &device);
+        let before = history.json();
+        absorb_log(core, did, &before, &[]);
+        absorb_log(core, did, "not a log", &[]);
+        assert_eq!(
+            core.identities().get_plc_log(did).unwrap(),
+            Some(before.clone())
+        );
+
+        let hostile = history.push(&[&device, &host], "evil.test", &host);
+        absorb_log(core, did, &history.json(), &[]);
+        absorb_log(core, did, &before, &[]);
+        let (_server, core) = history.serve(core);
+        let changes = PlcMonitor::new(&core).check_for_changes(did).await;
+        assert_eq!(cids(&changes.expect("sweep").expect("held")), [hostile]);
+    }
+
+    fn cids(changes: &[UnauthorizedChange]) -> Vec<String> {
+        changes.iter().map(|c| c.cid.clone()).collect()
     }
 }

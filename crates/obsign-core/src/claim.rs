@@ -1079,14 +1079,15 @@ pub async fn submit_claim_impl(
             }
         })?;
 
-    store
-        .store_plc_log(&claim_state.did, &log_json)
-        .map_err(|e| {
-            tracing::error!(did = %claim_state.did, error = %e, "failed to store PLC log");
-            ClaimError::NetworkError {
-                message: format!("failed to store PLC log: {}", e),
-            }
-        })?;
+    // The old PDS signed the claim, so name it: on a re-claim, with a log already cached, it
+    // would otherwise read as someone else's change.
+    let claim_op: Vec<String> = crypto::parse_audit_log(&log_json)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.operation == *operation)
+        .map(|entry| entry.cid)
+        .collect();
+    crate::plc_monitor::absorb_log(core, &claim_state.did, &log_json, &claim_op);
     tracing::info!(did = %claim_state.did, "identity claim persisted successfully");
 
     // Step 4: Clear ClaimState (handled by the Tauri command caller after this function succeeds)
@@ -2717,5 +2718,41 @@ mod tests {
             matches!(result, Err(ClaimError::Unauthorized)),
             "should return Unauthorized when verified_signed_op is None"
         );
+    }
+
+    /// Claiming again, with a log already cached: the claim the old PDS signed is expected, and
+    /// a hostile operation the wallet hadn't seen yet still alarms.
+    #[tokio::test]
+    async fn a_reclaim_is_expected_but_does_not_hide_an_earlier_change() {
+        use crate::plc_history::{PlcHistory, PlcKey};
+        let core = &crate::test_support::core();
+        let did = "did:plc:reclaim";
+        let (device, host) = (PlcKey::device(core, did), PlcKey::generate());
+        let mut history = PlcHistory::new(did);
+        history.push(&[&device, &host], "a.test", &device);
+        crate::plc_monitor::absorb_log(core, did, &history.json(), &[]);
+        let hostile = history.push(&[&host], "a.test", &host);
+        history.push(&[&device, &host], "a.test", &host);
+
+        let (_server, core) = history.serve(core);
+        let claim_state = ClaimState {
+            did: did.to_string(),
+            pds_url: "https://pds.test".to_string(),
+            did_doc: PlcDidDocument {
+                did: did.to_string(),
+                also_known_as: vec![],
+                rotation_keys: vec![],
+                verification_methods: serde_json::json!({}),
+                services: Default::default(),
+            },
+            pds_oauth_client: None,
+            verified_signed_op: Some(history.head()),
+        };
+        submit_claim_impl(&core, &claim_state).await.expect("claim");
+
+        let alerts = core.identities().get_plc_alerts(did).unwrap().unwrap();
+        let alerts: Vec<serde_json::Value> = serde_json::from_str(&alerts).unwrap();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0]["cid"], hostile);
     }
 }

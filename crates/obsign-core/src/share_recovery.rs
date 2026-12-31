@@ -790,7 +790,7 @@ pub async fn recover_identity(
         (Some(op.cid), false)
     };
 
-    refresh_identity_cache(core, &did).await?;
+    refresh_identity_cache(core, &did, &recovery_key_id).await?;
 
     // Stage the mandatory rotation epilogue durably BEFORE returning: from here on
     // the lost device's share world must be voided even if the app dies right now.
@@ -860,20 +860,42 @@ async fn fetch_current_state(
     .await
 }
 
+/// The operation in `log_json` that put this device's key first, signed by the recovery key:
+/// the one step of a recovery the device key can't sign, so the PLC monitor has to be told.
+/// Read from the log rather than remembered, so a retry finds an anchor that already landed.
+fn recovery_anchor(log_json: &str, device_key: &str, recovery_key_id: &str) -> Vec<String> {
+    let log = crypto::parse_audit_log(log_json).unwrap_or_default();
+    let recovery_key = crypto::DidKeyUri(recovery_key_id.to_string());
+    let device_first = |e: &crypto::AuditEntry| e.operation["rotationKeys"][0] == device_key;
+    log.windows(2)
+        .filter(|pair| !device_first(&pair[0]) && device_first(&pair[1]))
+        .filter(|pair| {
+            let op = pair[1].operation.to_string();
+            crypto::verify_plc_operation(&op, std::slice::from_ref(&recovery_key)).is_ok()
+        })
+        .map(|pair| pair[1].cid.clone())
+        .collect()
+}
+
 /// Refresh the per-identity caches with the PLC *data* document (never the W3C form,
 /// which carries no `rotationKeys` and degrades the home badge to "Unknown").
 async fn refresh_identity_cache(
     core: &crate::oauth::Core,
     did: &str,
+    recovery_key_id: &str,
 ) -> Result<(), ShareRecoveryError> {
     let updated_log = core
         .pds_client()
         .fetch_audit_log(did)
         .await
         .map_err(map_pds_error)?;
-    core.identities()
-        .store_plc_log(did, &updated_log)
-        .map_err(SharedFailure::from)?;
+    let device_key = core
+        .identities()
+        .get_or_create_device_key(did)
+        .map_err(SharedFailure::from)?
+        .key_id;
+    let anchor = recovery_anchor(&updated_log, &device_key, recovery_key_id);
+    crate::plc_monitor::absorb_log(core, did, &updated_log, &anchor);
     let did_doc = core
         .pds_client()
         .fetch_plc_data_document(did)
@@ -1091,7 +1113,7 @@ pub async fn run_recovery_epilogue(
             record.op_submitted = true;
         }
         save_epilogue(core, &record)?;
-        refresh_identity_cache(core, &record.did).await?;
+        refresh_identity_cache(core, &record.did, &record.old_recovery_key_id).await?;
     }
 
     // Step 2 — re-escrow the new Share 2 over a sovereign session. This is the first
@@ -2061,5 +2083,31 @@ mod tests {
         assert!(!crate::rekey::read_share1_synced(core, DID)
             .unwrap()
             .is_empty());
+    }
+
+    /// Recovering on a phone that already tracks the identity: the anchor signed by the
+    /// recovery key is expected, the hostile operation that prompted the recovery is not.
+    #[tokio::test]
+    async fn the_recovery_anchor_is_expected_but_an_earlier_change_alarms() {
+        use crate::plc_history::{PlcHistory, PlcKey};
+        let core = &crate::test_support::core();
+        let did = "did:plc:anchored";
+        let (device, host) = (PlcKey::device(core, did), PlcKey::generate());
+        let recovery = PlcKey::generate();
+        let mut history = PlcHistory::new(did);
+        history.push(&[&device, &recovery, &host], "a.test", &device);
+        crate::plc_monitor::absorb_log(core, did, &history.json(), &[]);
+        let hostile = history.push(&[&host, &recovery], "a.test", &host);
+        history.push(&[&device, &recovery, &host], "a.test", &recovery);
+
+        let (_server, core) = history.serve(core);
+        refresh_identity_cache(&core, did, &recovery.id)
+            .await
+            .expect("refresh");
+
+        let alerts = core.identities().get_plc_alerts(did).unwrap().unwrap();
+        let alerts: Vec<serde_json::Value> = serde_json::from_str(&alerts).unwrap();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0]["cid"], hostile);
     }
 }

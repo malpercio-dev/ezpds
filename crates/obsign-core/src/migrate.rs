@@ -1086,11 +1086,7 @@ async fn refresh_migration_cache_with_log(
 ) -> Result<ClaimResult, MigrateError> {
     let store = core.identities();
 
-    store
-        .store_plc_log(did, updated_log)
-        .map_err(|e| MigrateError::SigningFailed {
-            message: format!("failed to cache updated PLC log: {e}"),
-        })?;
+    crate::plc_monitor::absorb_log(core, did, updated_log, &[]);
 
     // Fetch the PLC *data* document, not the W3C DID document: the per-identity
     // cache — and everything that reads it (the home card's rotationKeys[0]

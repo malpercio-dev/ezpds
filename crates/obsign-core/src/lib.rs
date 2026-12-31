@@ -42,6 +42,8 @@ pub mod pds_capabilities;
 pub mod pds_client;
 pub mod pds_config;
 pub mod platform;
+#[cfg(test)]
+mod plc_history;
 pub mod plc_monitor;
 pub mod preferences;
 pub mod publish_kem_key;
