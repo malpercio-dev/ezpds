@@ -13,7 +13,20 @@ export type RecoveryError =
   | { code: 'PLC_DIRECTORY_ERROR'; message: string }
   | { code: 'NETWORK_ERROR'; message: string }
   | { code: 'IDENTITY_NOT_FOUND'; message: string }
-  | { code: 'UNAUTHORIZED_CHANGE_NOT_FOUND' };
+  | { code: 'UNAUTHORIZED_CHANGE_NOT_FOUND' }
+  /** Undoing this change also undoes an earlier one, whose 72 hours have passed. */
+  | { code: 'EARLIER_CHANGE_EXPIRED' }
+  /** plc.directory would refuse: the signer's key ranks at or above this device's. */
+  | { code: 'DEVICE_KEY_OUTRANKED' }
+  /** The log doesn't show what to restore or who signed the change. */
+  | { code: 'UNDO_UNDETERMINED'; message: string };
+
+/** One value before and after an override; null means absent. Matches ValueChange in recovery.rs. */
+export interface ValueChange {
+  id: string;
+  old: string | null;
+  new: string | null;
+}
 
 /**
  * Signed recovery operation ready for review and submission.
@@ -22,6 +35,12 @@ export type RecoveryError =
 export interface SignedRecoveryOp {
   /** Human-readable diff of what the recovery operation changes. */
   diff: OpDiff;
+  /** The handle, if the override changes it. */
+  handleChange: ValueChange | null;
+  /** Verification methods (the signing key among them) the override changes. */
+  changedVerificationMethods: ValueChange[];
+  /** Rotation keys present before and after swap rank. */
+  keyOrderRestored: boolean;
   /** The signed PLC operation JSON, ready to POST to plc.directory. */
   signedOp: Record<string, unknown>;
 }

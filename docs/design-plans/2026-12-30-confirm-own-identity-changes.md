@@ -51,6 +51,11 @@ and the directory refuses it if A is more than 72 hours old.
 the device, confirmed by the user, or part of the history accepted at claim. The device key must still
 outrank the attacker's key there, or the override is refused with an accurate message.
 
+*Built as:* `recovery::find_fork_point`. The 72 hours are checked on the first operation being undone,
+which is what the directory judges, not only on the disputed one. The undo screen's before/after also
+gained the handle, signing key and key order here (`RestoredDetails`) rather than in slice 3, because
+undoing a handle change showed as no change. Slice 3 can move them into `OpDiff`.
+
 **2. The wallet's own operations can swallow an attack.** The monitor looks only at entries missing
 from its cached log. Ten other call sites (`store_plc_log` in the handle, re-key, recovery, repair,
 migration and similar flows) replace that cache with the latest log without classifying it. If a
@@ -206,7 +211,7 @@ works.
 | # | Slice | Rough size |
 |---|---|---|
 | 1 | Fix: classify new entries before any flow advances the cached log (built) | ~250 lines |
-| 2 | Fix: undo works on a claimed identity, and stops at the right operation | ~200 lines |
+| 2 | Fix: undo works on a claimed identity, and stops at the right operation (built) | ~200 lines |
 | 3 | Core: change classification, confirmation record, confirm and withdraw commands | ~400 lines |
 | 4 | Screens: per-change copy, confirm step, "Changes you confirmed", harness scenarios | ~450 lines |
 | 5 | Prevention: the handle hint and the expected-change record | ~150 lines |
