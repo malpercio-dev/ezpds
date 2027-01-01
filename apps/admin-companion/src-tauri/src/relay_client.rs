@@ -382,21 +382,19 @@ pub async fn revoke_device(
         .device)
 }
 
-// ── Moderation (account takedown / restore) ──────────────────────────────────
+// ── Moderation (account and blob takedown / restore) ─────────────────────────
 
-/// The subject discriminant for account-level moderation — the only subject kind the
-/// relay's `getSubjectStatus`/`updateSubjectStatus` implement.
-const REPO_REF_TYPE: &str = "com.atproto.admin.defs#repoRef";
-
-/// Build the signed status lookup (`GET /xrpc/com.atproto.admin.getSubjectStatus?did=…`).
+/// Build the signed status lookup (`GET /xrpc/com.atproto.admin.getSubjectStatus?did=…`),
+/// with `&blob=<cid>` when the subject is one of the account's blobs.
 ///
 /// The relay's guard verifies the signature over `uri.path()` only — the query string is
-/// excluded from the canonical envelope — so the bare path is signed here and `did` is
+/// excluded from the canonical envelope — so the bare path is signed here and the query is
 /// appended to the URL *after* signing. Folding the query into the signed path would
 /// fail verification.
 pub fn build_get_subject_status_request(
     pairing: &Pairing,
     did: &str,
+    blob: Option<&str>,
     timestamp: i64,
     nonce: &str,
 ) -> Result<SignedRequest, RelayClientError> {
@@ -408,12 +406,15 @@ pub fn build_get_subject_status_request(
         timestamp,
         nonce,
     )?;
-    req.url = append_query(&req.url, &[("did", did)])?;
+    let mut params = vec![("did", did)];
+    params.extend(blob.map(|cid| ("blob", cid)));
+    req.url = append_query(&req.url, &params)?;
     Ok(req)
 }
 
 /// Build the signed takedown/restore write (`POST /xrpc/com.atproto.admin.updateSubjectStatus`).
-/// `applied = true` takes the account down; `false` restores it. The body is serialized
+/// `applied = true` takes the subject down; `false` restores it. The subject is the account,
+/// or only the blob `blob` names when it is set. The body is serialized
 /// once here so the exact bytes signed are the exact bytes sent.
 #[allow(
     clippy::expect_used,
@@ -422,14 +423,15 @@ pub fn build_get_subject_status_request(
 pub fn build_update_subject_status_request(
     pairing: &Pairing,
     did: &str,
+    blob: Option<&str>,
     applied: bool,
     timestamp: i64,
     nonce: &str,
 ) -> Result<SignedRequest, RelayClientError> {
     let body = serde_json::to_vec(&UpdateSubjectStatusRequestBody {
-        subject: RepoRefBody {
-            type_: REPO_REF_TYPE,
-            did: did.to_string(),
+        subject: match blob {
+            None => SubjectBody::Repo { did },
+            Some(cid) => SubjectBody::Blob { did, cid },
         },
         takedown: StatusAttrBody { applied },
     })
@@ -444,32 +446,44 @@ pub fn build_update_subject_status_request(
     )
 }
 
-/// Report an account's current takedown status from the given pairing's relay via a
-/// signed `GET`. Id-addressed like [`list_devices`], so a concurrent active-pairing
-/// switch can never redirect which relay is asked (or signed for).
+/// Report the takedown status of an account, or of one of its blobs, from the given
+/// pairing's relay via a signed `GET`. Id-addressed like [`list_devices`], so a concurrent
+/// active-pairing switch can never redirect which relay is asked (or signed for).
 pub async fn get_subject_status(
     pairing_id: &str,
     did: &str,
+    blob: Option<&str>,
 ) -> Result<SubjectStatus, RelayClientError> {
     let pairing = resolve_pairing(pairing_id)?;
-    let signed = build_get_subject_status_request(&pairing, did, unix_now(), &fresh_nonce())?;
+    let signed = build_get_subject_status_request(&pairing, did, blob, unix_now(), &fresh_nonce())?;
     let response = send(signed).await?;
-    parse_success::<SubjectStatus>(response).await
+    parse_success::<SubjectStatus>(response)
+        .await?
+        .answering_for(blob)
 }
 
-/// Apply (`applied = true`) or clear (`false`) an account-level takedown on the given
-/// pairing's relay via a signed `POST`. Idempotent server-side; the response reports
-/// the resulting takedown state, which the screen re-renders as the relay's truth.
+/// Apply (`applied = true`) or clear (`false`) a takedown of an account, or of one of its
+/// blobs, on the given pairing's relay via a signed `POST`. Idempotent server-side; the
+/// response reports the resulting takedown state, which the screen re-renders as the relay's truth.
 pub async fn update_subject_status(
     pairing_id: &str,
     did: &str,
+    blob: Option<&str>,
     applied: bool,
 ) -> Result<SubjectStatus, RelayClientError> {
     let pairing = resolve_pairing(pairing_id)?;
-    let signed =
-        build_update_subject_status_request(&pairing, did, applied, unix_now(), &fresh_nonce())?;
+    let signed = build_update_subject_status_request(
+        &pairing,
+        did,
+        blob,
+        applied,
+        unix_now(),
+        &fresh_nonce(),
+    )?;
     let response = send(signed).await?;
-    parse_success::<SubjectStatus>(response).await
+    parse_success::<SubjectStatus>(response)
+        .await?
+        .answering_for(blob)
 }
 
 // ── Account metrics (usage / storage) ────────────────────────────────────────
@@ -1415,18 +1429,20 @@ struct RevokeDeviceResponseBody {
 }
 
 #[derive(Serialize)]
-struct UpdateSubjectStatusRequestBody {
-    subject: RepoRefBody,
+struct UpdateSubjectStatusRequestBody<'a> {
+    subject: SubjectBody<'a>,
     takedown: StatusAttrBody,
 }
 
-/// `com.atproto.admin.defs#repoRef` as the relay's `RepoRefSubject` expects it — that
-/// struct is `deny_unknown_fields`, so exactly `$type` + `did` and nothing else.
+/// A takedown subject as the relay's `AdminSubject` expects it — that enum is
+/// `deny_unknown_fields`, so exactly these fields and nothing else.
 #[derive(Serialize)]
-struct RepoRefBody {
-    #[serde(rename = "$type")]
-    type_: &'static str,
-    did: String,
+#[serde(tag = "$type")]
+enum SubjectBody<'a> {
+    #[serde(rename = "com.atproto.admin.defs#repoRef")]
+    Repo { did: &'a str },
+    #[serde(rename = "com.atproto.admin.defs#repoBlobRef")]
+    Blob { did: &'a str, cid: &'a str },
 }
 
 #[derive(Serialize)]
@@ -1434,22 +1450,40 @@ struct StatusAttrBody {
     applied: bool,
 }
 
-/// An account's takedown status as the relay reports it — the response shape of both
-/// `getSubjectStatus` and `updateSubjectStatus` (`RepoRefView`/`StatusAttrView` in
+/// A subject's takedown status as the relay reports it — the response shape of both
+/// `getSubjectStatus` and `updateSubjectStatus` (`AdminSubject`/`StatusAttrView` in
 /// crates/pds/src/routes/admin_subject_defs.rs; the `pds` crate is binary-only, so this
 /// contract is shared by value, not import — a deserialization test pins it). The same
 /// shape is re-serialized over IPC, `$type` key included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct SubjectStatus {
-    pub subject: SubjectRepoRef,
+    pub subject: SubjectRef,
     pub takedown: SubjectTakedown,
 }
 
+impl SubjectStatus {
+    /// Refuse an answer about a different subject than the one asked for. A relay that
+    /// predates blob takedowns ignores the lookup's `blob` parameter and reports on the
+    /// whole account, which must never be shown as the blob's state.
+    fn answering_for(self, blob: Option<&str>) -> Result<Self, RelayClientError> {
+        if self.subject.cid.as_deref() == blob {
+            Ok(self)
+        } else {
+            Err(RelayClientError::BadResponse {
+                message: "the relay reported on a different subject".to_string(),
+            })
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct SubjectRepoRef {
+pub struct SubjectRef {
     #[serde(rename = "$type")]
     pub type_: String,
     pub did: String,
+    /// Set when the subject is one of the account's blobs, absent for the account itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -2548,6 +2582,7 @@ mod tests {
         let req = build_get_subject_status_request(
             &pairing,
             "did:plc:abc123",
+            None,
             1_700_000_000,
             "nonce-mod",
         )
@@ -2589,13 +2624,21 @@ mod tests {
             .is_err(),
             "the signature must cover the bare path, not path+query"
         );
+
+        let blob = build_get_subject_status_request(
+            &pairing,
+            "did:plc:abc123",
+            Some("bafkreiabc"),
+            1_700_000_000,
+            "nonce-mod",
+        )
+        .expect("build signed blob lookup");
+        assert_eq!(
+            blob.url,
+            "https://relay.example/xrpc/com.atproto.admin.getSubjectStatus?did=did%3Aplc%3Aabc123&blob=bafkreiabc"
+        );
     }
 
-    // The takedown write: the exact serialized body is pinned (the relay's
-    // `RepoRefSubject` is deny_unknown_fields, so any extra or renamed field is a 400),
-    // its hash is what the signature commits to, and the relay's own verifier accepts
-    // the envelope. A restore differs only in `applied`, which changes the body hash —
-    // a takedown signature can never be replayed as a restore or vice versa.
     #[test]
     fn signed_register_notifications_request_pins_body_and_verifies() {
         keychain::clear_for_test();
@@ -2667,6 +2710,11 @@ mod tests {
         .expect("the relay's verifier must accept this fetch");
     }
 
+    // The takedown write: the exact serialized body is pinned (the relay's `AdminSubject`
+    // is deny_unknown_fields, so any extra or renamed field is a 400), its hash is what
+    // the signature commits to, and the relay's own verifier accepts the envelope. A
+    // restore, or a blob subject, changes the body hash, so no signature can be replayed
+    // as another write.
     #[test]
     fn signed_update_subject_status_request_pins_body_and_verifies() {
         keychain::clear_for_test();
@@ -2676,6 +2724,7 @@ mod tests {
         let req = build_update_subject_status_request(
             &pairing,
             "did:plc:abc123",
+            None,
             true,
             1_700_000_000,
             "nonce-td",
@@ -2711,6 +2760,7 @@ mod tests {
         let restore = build_update_subject_status_request(
             &pairing,
             "did:plc:abc123",
+            None,
             false,
             1_700_000_000,
             "nonce-td",
@@ -2724,6 +2774,20 @@ mod tests {
             header(&req, signing::ADMIN_SIGNATURE_HEADER),
             header(&restore, signing::ADMIN_SIGNATURE_HEADER),
             "a takedown signature must not be valid for a restore"
+        );
+
+        let blob = build_update_subject_status_request(
+            &pairing,
+            "did:plc:abc123",
+            Some("bafkreiabc"),
+            true,
+            1_700_000_000,
+            "nonce-td",
+        )
+        .expect("build signed blob takedown");
+        assert_eq!(
+            std::str::from_utf8(&blob.body).unwrap(),
+            r#"{"subject":{"$type":"com.atproto.admin.defs#repoBlobRef","did":"did:plc:abc123","cid":"bafkreiabc"},"takedown":{"applied":true}}"#
         );
     }
 
@@ -3207,7 +3271,7 @@ mod tests {
         assert!(cancelled.revoked_device_credential);
     }
 
-    // Pins the relay's subject-status wire shape by value (`RepoRefView`/`StatusAttrView`
+    // Pins the relay's subject-status wire shape by value (`AdminSubject`/`StatusAttrView`
     // in crates/pds/src/routes/admin_subject_defs.rs) and its IPC re-serialization —
     // the `$type` key survives the round trip.
     #[test]
@@ -3220,9 +3284,10 @@ mod tests {
         assert_eq!(
             status,
             SubjectStatus {
-                subject: SubjectRepoRef {
+                subject: SubjectRef {
                     type_: "com.atproto.admin.defs#repoRef".to_string(),
                     did: "did:plc:abc123".to_string(),
+                    cid: None,
                 },
                 takedown: SubjectTakedown { applied: true },
             }
@@ -3232,6 +3297,29 @@ mod tests {
         assert_eq!(value["subject"]["$type"], "com.atproto.admin.defs#repoRef");
         assert_eq!(value["subject"]["did"], "did:plc:abc123");
         assert_eq!(value["takedown"]["applied"], true);
+        assert!(value["subject"].get("cid").is_none());
+
+        // An account answer never passes for a blob's, which is what a relay that ignores
+        // the `blob` parameter would send.
+        assert!(status.clone().answering_for(None).is_ok());
+        assert!(matches!(
+            status.answering_for(Some("bafkreiabc")),
+            Err(RelayClientError::BadResponse { .. })
+        ));
+
+        let blob: SubjectStatus = serde_json::from_str(
+            r#"{
+                "subject": {
+                    "$type": "com.atproto.admin.defs#repoBlobRef",
+                    "did": "did:plc:abc123",
+                    "cid": "bafkreiabc"
+                },
+                "takedown": { "applied": false }
+            }"#,
+        )
+        .expect("deserialize blob status");
+        assert_eq!(blob.subject.cid.as_deref(), Some("bafkreiabc"));
+        assert!(blob.answering_for(Some("bafkreiabc")).is_ok());
     }
 
     // Pins the relay's `AdminDeviceView` wire shape by value (the `pds` crate is

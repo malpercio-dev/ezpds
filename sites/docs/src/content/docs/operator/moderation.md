@@ -10,7 +10,7 @@ doesn't soften or hide the effect.
 ## Actions
 
 <figure>
-  <img src="/screenshots/admin/moderation.png" alt="Custos operator console moderation screen with a DID lookup, account status panel, and armed takedown/restore and credential-revocation actions" width="280" />
+  <img src="/screenshots/admin/moderation.png" alt="Custos operator console moderation screen with a DID lookup, account status panel, and armed takedown/restore, credential-revocation, and blob-takedown actions" width="280" />
   <figcaption>The Moderation screen: look up an account, then arm a takedown/restore or credential sweep behind a two-tap confirmation and a biometric gate.</figcaption>
 </figure>
 
@@ -20,6 +20,8 @@ On the **Moderation** screen (look up an account by DID first):
   until it is restored.
 - **Restore** — reverse a takedown (the account resumes serving unless it is also
   suspended or deactivated).
+- **Blob takedown** — stop serving one image or video from the account. See
+  [Taking down a single blob](#taking-down-a-single-blob).
 - **Credential revocation** — the incident-response follow-up for a compromised
   account: in one sweep it revokes the account's **sessions, app passwords, OAuth
   grants and pending authorization codes, and transfer-device tokens**, and reports
@@ -44,7 +46,7 @@ On the **Account detail** screen (reached by tapping an account in the list):
   account**: those recover through their escrowed key share, not a reset.
 - **Resync the repo** — emit one firehose `#sync` event for the account's current repo head, so relays and AppViews re-anchor to it. The console shows the returned `rev` and `seq`. The server **refuses an account that is not active**, and an account with no readable repo head. The console then shows the server's reason.
 
-Both takedown and credential revocation are destructive, so the console arms them
+Takedowns and credential revocation are destructive, so the console arms them
 behind a two-tap confirmation that restates the target, then a biometric gate,
 before anything is signed.
 
@@ -58,7 +60,14 @@ distinction clear when you communicate an action.
 ## Taking down a single blob
 
 You can stop serving one image or video without touching the rest of the account.
-The console has no screen for this yet, so call the server with your admin token:
+On the **Moderation** screen, look up the account, then enter the blob's CID under
+**Blob takedown** and look that up too. The console shows whether the blob is taken down
+and offers the takedown or the restore, behind the same confirmation as an account.
+
+To find the CID, read the post's record: an image or video names its file under
+`ref.$link`.
+
+You can also call the server with your admin token:
 
 ```bash
 curl -X POST "https://your-server.example/xrpc/com.atproto.admin.updateSubjectStatus" \

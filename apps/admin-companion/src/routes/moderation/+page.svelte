@@ -12,7 +12,7 @@
   } from '$lib/ipc';
   import { serverIdentity } from '$lib/server-identity';
   import { loadPinnedPairing } from '$lib/pinned-pairing';
-  import { createArmedAction } from '$lib/armed-action.svelte';
+  import { createArmedAction, type ArmedAction } from '$lib/armed-action.svelte';
   import { classifyRelayError, type ErrorView } from '$lib/errors';
   import ScreenShell from '$lib/components/ui/ScreenShell.svelte';
   import StatusChip from '$lib/components/ui/StatusChip.svelte';
@@ -22,12 +22,13 @@
   import PinnedPairingGate from '$lib/components/ui/PinnedPairingGate.svelte';
 
   // The moderation screen: look up an account by DID on ONE relay, then apply or clear
-  // an account-level takedown. Pinned to a single pairing at entry (see
+  // a takedown of the account, or of one of its blobs by CID. Pinned to a single pairing at entry (see
   // $lib/pinned-pairing) like Devices. Takedown is the one operator action with
   // deliberate friction: the first tap ARMS an explicit confirmation that restates the
   // relay-confirmed target, and confirming runs the biometric gate before anything is
-  // signed. The write always targets the DID from the last successful lookup — never the
-  // raw input field — so an edit between lookup and tap can't retarget a signed takedown.
+  // signed. The write always targets the DID (and CID) from the last successful lookup —
+  // never a raw input field — so an edit between lookup and tap can't retarget a signed
+  // takedown.
 
   type StatusView =
     | { kind: 'idle' }
@@ -38,15 +39,18 @@
   let pairingsView = $state<PairingsState | 'loading' | 'error'>('loading');
   let did = $state('');
   let statusView = $state<StatusView>({ kind: 'idle' });
+  let cid = $state('');
+  let blobView = $state<StatusView>({ kind: 'idle' });
 
-  // The two destructive flows are independent armed state machines — arming a takedown
-  // must never leave a credential revocation half-armed, and vice versa (each
-  // precondition treats the other's `writing` as a lock, so two biometric prompts can
-  // never stack for the same account). The sweep additionally renders the relay's
+  // The destructive flows are independent armed state machines — arming one must never
+  // leave another half-armed — but every precondition treats any write in flight as a
+  // lock, so two biometric prompts can never stack for the same account. The sweep additionally renders the relay's
   // literal per-family counts — route state, so a slower sweep can only land its result
   // under the lookup it targeted.
   const takedown = createArmedAction();
   const creds = createArmedAction();
+  const blobTakedown = createArmedAction();
+  const anyWriting = $derived(takedown.writing || creds.writing || blobTakedown.writing);
   let credsReport = $state<RevokedCredentials | null>(null);
 
   // Pinned once at entry: the pairing this screen reads from and signs for.
@@ -81,7 +85,14 @@
     statusView.kind === 'ready' && trimmedDid !== statusView.status.subject.did,
   );
 
-  // Staleness invalidates every signed-action affordance at once: both armed confirms
+  const trimmedCid = $derived(cid.trim());
+  // Structural pre-check only, like the DID's: a CIDv1 in base32, the form blob refs use.
+  const cidLooksValid = $derived(/^b[a-z2-7]{20,}$/.test(trimmedCid));
+  const blobStale = $derived(
+    blobView.kind === 'ready' && trimmedCid !== blobView.status.subject.cid,
+  );
+
+  // Staleness invalidates every signed-action affordance at once: the armed confirms
   // (with their gate hints and failed-write retry panels) and the credential-sweep
   // report. Anything less leaves a live "retry" pointing at the previous lookup after
   // the input has moved on.
@@ -90,8 +101,17 @@
       takedown.disarm();
       creds.disarm();
       credsReport = null;
+      resetBlob();
     }
   });
+  $effect(() => {
+    if (blobStale) blobTakedown.disarm();
+  });
+
+  function resetBlob() {
+    blobTakedown.disarm();
+    blobView = { kind: 'idle' };
+  }
 
   async function lookup() {
     if (!pairing || !didLooksValid) return;
@@ -99,12 +119,58 @@
     takedown.disarm();
     creds.disarm();
     credsReport = null;
+    resetBlob();
     statusView = { kind: 'loading' };
     try {
       statusView = { kind: 'ready', status: await getSubjectStatus(pairing.id, trimmedDid) };
     } catch (e) {
       statusView = { kind: 'error', view: classifyRelayError(e) };
     }
+  }
+
+  /** Whether the panels still show (and the input still names) the account `target`. */
+  const showsAccount = (target: string) =>
+    statusView.kind === 'ready' && !stale && statusView.status.subject.did === target;
+
+  async function lookupBlob() {
+    if (!pairing || statusView.kind !== 'ready' || stale || !cidLooksValid) return;
+    if (blobView.kind === 'loading') return;
+    const target = statusView.status.subject.did;
+    blobTakedown.disarm();
+    blobView = { kind: 'loading' };
+    let next: StatusView;
+    try {
+      next = { kind: 'ready', status: await getSubjectStatus(pairing.id, target, trimmedCid) };
+    } catch (e) {
+      next = { kind: 'error', view: classifyRelayError(e) };
+    }
+    // Never land one account's blob under another account's lookup.
+    if (showsAccount(target)) blobView = next;
+  }
+
+  /** Tap 2 for a blob: the same gate as the account, scoped to the looked-up CID. */
+  async function confirmBlobWrite(applied: boolean) {
+    if (!pairing || blobView.kind !== 'ready') return;
+    const { did: target, cid: targetCid } = blobView.status.subject;
+    if (!targetCid) return;
+    const pinned = pairing;
+    const stillTargeted = () =>
+      showsAccount(target) &&
+      blobView.kind === 'ready' &&
+      !blobStale &&
+      blobView.status.subject.cid === targetCid;
+    await blobTakedown.confirm({
+      reason: applied ? 'Take down a blob on this server' : 'Restore a blob on this server',
+      deniedHint: applied
+        ? 'Confirm with Face ID to take down this blob.'
+        : 'Confirm with Face ID to restore this blob.',
+      precondition: () => stillTargeted() && !anyWriting,
+      run: async () => {
+        const status = await updateSubjectStatus(pinned.id, target, applied, targetCid);
+        if (stillTargeted()) blobView = { kind: 'ready', status };
+      },
+      commit: stillTargeted,
+    });
   }
 
   /** Tap 2: gate on user presence, then sign the takedown (`applied: true`) or restore. */
@@ -121,9 +187,8 @@
         ? 'Confirm with Face ID to take down this account.'
         : 'Confirm with Face ID to restore this account.',
       // Re-checks staleness here (not just in render) so no caller — including the error
-      // panel's retry — can sign against a lookup the input has drifted from; the sweep's
-      // `writing` is a lock so the two destructive prompts never stack.
-      precondition: () => statusView.kind === 'ready' && !stale && !creds.writing,
+      // panel's retry — can sign against a lookup the input has drifted from.
+      precondition: () => statusView.kind === 'ready' && !stale && !anyWriting,
       run: async () => {
         // The response reports the resulting takedown state as the relay derives it —
         // re-render that truth, no optimistic edit.
@@ -148,7 +213,7 @@
     await creds.confirm({
       reason: 'Revoke all credentials of an account on this server',
       deniedHint: "Confirm with Face ID to revoke this account's credentials.",
-      precondition: () => statusView.kind === 'ready' && !stale && !takedown.writing,
+      precondition: () => statusView.kind === 'ready' && !stale && !anyWriting,
       run: async () => {
         // The relay reports literal per-family counts — render that truth verbatim.
         const report = await revokeAccountCredentials(pinned.id, target);
@@ -159,9 +224,61 @@
   }
 </script>
 
+<!-- The armed two-tap controls one takedown subject needs: arm, confirm against the
+     restated target, cancel, and the failure/gate outcomes. -->
+{#snippet takedownControls(c: {
+  action: ArmedAction;
+  noun: 'account' | 'blob';
+  takenDown: boolean;
+  /** The relay-confirmed identifier the confirmation restates. */
+  target: string;
+  takedownEffect: string;
+  restoreEffect: string;
+  onconfirm: () => void;
+})}
+  {@const variant = c.takenDown ? 'primary' : 'destructive'}
+  {@const busy = anyWriting && !c.action.writing}
+  {#if !c.action.armed}
+    <Button {variant} loading={c.action.writing} disabled={busy} onclick={c.action.arm}>
+      {c.takenDown ? 'Restore' : 'Take down'} this {c.noun}
+    </Button>
+  {:else}
+    <div
+      class="confirm"
+      role="group"
+      aria-label={`Confirm ${c.noun} ${c.takenDown ? 'restore' : 'takedown'}`}
+    >
+      <p class="confirm-text">
+        {c.takenDown ? 'Restore' : 'Take down'}
+        <span class="confirm-did">{c.target}</span>
+        on {identity?.host}? {c.takenDown ? c.restoreEffect : c.takedownEffect}
+      </p>
+      <Button {variant} loading={c.action.writing} disabled={busy} onclick={c.onconfirm}>
+        {c.takenDown ? 'Confirm restore' : 'Confirm takedown'}
+      </Button>
+      <Button variant="secondary" disabled={c.action.writing} onclick={c.action.disarm}>Cancel</Button>
+    </div>
+  {/if}
+
+  {#if c.action.error}
+    <ErrorState
+      view={c.action.error}
+      server={identity}
+      retrying={c.action.writing}
+      onretry={c.onconfirm}
+    />
+  {/if}
+  {#if c.action.gateHint}
+    <p class="hint" role="status">
+      <StatusChip status="info" label="confirm" />
+      <span>{c.action.gateHint}</span>
+    </p>
+  {/if}
+{/snippet}
+
 <ScreenShell
   prompt="moderation"
-  title="Take down or restore an account"
+  title="Take down or restore"
   onback={() => history.back()}
   server={identity}
 >
@@ -208,58 +325,17 @@
 
         {#if stale}
           <p class="note">The DID field changed since this lookup. Look up again before acting.</p>
-        {:else if !takedown.armed}
-          {#if takenDown}
-            <Button variant="primary" loading={takedown.writing} disabled={creds.writing} onclick={takedown.arm}>
-              Restore this account
-            </Button>
-          {:else}
-            <Button variant="destructive" loading={takedown.writing} disabled={creds.writing} onclick={takedown.arm}>
-              Take down this account
-            </Button>
-          {/if}
         {:else}
-          <div
-            class="confirm"
-            role="group"
-            aria-label={takenDown ? 'Confirm restore' : 'Confirm takedown'}
-          >
-            <p class="confirm-text">
-              {#if takenDown}
-                Restore <span class="confirm-did">{statusView.status.subject.did}</span>
-                on {identity?.host}? The server resumes serving it unless the account
-                is also suspended or deactivated.
-              {:else}
-                Take down <span class="confirm-did">{statusView.status.subject.did}</span>
-                on {identity?.host}? Logins, writes, and sync are refused until it is
-                restored.
-              {/if}
-            </p>
-            <Button
-              variant={takenDown ? 'primary' : 'destructive'}
-              loading={takedown.writing}
-              disabled={creds.writing}
-              onclick={() => confirmWrite(!takenDown)}
-            >
-              {takenDown ? 'Confirm restore' : 'Confirm takedown'}
-            </Button>
-            <Button variant="secondary" disabled={takedown.writing} onclick={takedown.disarm}>Cancel</Button>
-          </div>
-        {/if}
-
-        {#if takedown.error}
-          <ErrorState
-            view={takedown.error}
-            server={identity}
-            retrying={takedown.writing}
-            onretry={() => confirmWrite(!takenDown)}
-          />
-        {/if}
-        {#if takedown.gateHint}
-          <p class="hint" role="status">
-            <StatusChip status="info" label="confirm" />
-            <span>{takedown.gateHint}</span>
-          </p>
+          {@render takedownControls({
+            action: takedown,
+            noun: 'account',
+            takenDown,
+            target: statusView.status.subject.did,
+            takedownEffect: 'Logins, writes, and sync are refused until it is restored.',
+            restoreEffect:
+              'The server resumes serving it unless the account is also suspended or deactivated.',
+            onconfirm: () => confirmWrite(!takenDown),
+          })}
         {/if}
       </section>
 
@@ -295,7 +371,7 @@
           <Button
             variant="destructive"
             loading={creds.writing}
-            disabled={takedown.writing}
+            disabled={anyWriting}
             onclick={creds.arm}
           >
             {credsReport ? 'Revoke credentials again' : 'Revoke all credentials'}
@@ -311,7 +387,7 @@
             <Button
               variant="destructive"
               loading={creds.writing}
-              disabled={takedown.writing}
+              disabled={anyWriting}
               onclick={confirmRevokeCredentials}
             >
               Confirm revocation
@@ -337,6 +413,64 @@
           </p>
         {/if}
       </section>
+
+      <!-- One blob of the looked-up account: its own lookup, then the same controls. -->
+      {#if !stale}
+      <section class="panel" aria-labelledby="blob-label">
+        <span id="blob-label" class="label">Blob takedown</span>
+        <p class="note">
+          Stop serving one image or video from this account. The rest of the account stays
+          up. Caches and other services can keep showing copies they already fetched.
+        </p>
+        <TextField
+          label="Blob CID"
+          bind:value={cid}
+          placeholder="bafkrei…"
+          mono
+          error={trimmedCid !== '' && !cidLooksValid
+            ? 'Enter a full blob CID, like bafkreiabc123…'
+            : undefined}
+        />
+        <Button
+          variant="secondary"
+          loading={blobView.kind === 'loading'}
+          disabled={!cidLooksValid}
+          onclick={lookupBlob}
+        >
+          {blobView.kind === 'idle' ? 'Look up blob' : 'Look up blob again'}
+        </Button>
+
+        {#if blobView.kind === 'error'}
+          <ErrorState view={blobView.view} server={identity} onretry={lookupBlob} />
+        {:else if blobView.kind === 'ready'}
+          {@const blobDown = blobView.status.takedown.applied}
+          <StatusChip
+            status={blobDown ? 'revoked' : 'active'}
+            label={blobDown ? 'taken down' : 'not taken down'}
+          />
+          <dl class="facts">
+            <dt>cid</dt>
+            <dd>{blobView.status.subject.cid}</dd>
+            <dt>takedown</dt>
+            <dd>{blobDown ? 'applied' : 'not applied'}</dd>
+          </dl>
+          {#if blobStale}
+            <p class="note">The CID field changed since this lookup. Look up again before acting.</p>
+          {:else}
+            {@render takedownControls({
+              action: blobTakedown,
+              noun: 'blob',
+              takenDown: blobDown,
+              target: blobView.status.subject.cid ?? '',
+              takedownEffect:
+                'The server answers "blob not found" for it, for this account only, until it is restored.',
+              restoreEffect: 'The server serves it again if it still holds the file and the account is active.',
+              onconfirm: () => confirmBlobWrite(!blobDown),
+            })}
+          {/if}
+        {/if}
+      </section>
+      {/if}
 
     {/if}
     {/snippet}
