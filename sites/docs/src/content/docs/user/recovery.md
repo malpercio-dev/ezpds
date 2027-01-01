@@ -1,6 +1,6 @@
 ---
 title: Tamper monitoring & recovery
-description: How Obsign watches your identity for unexpected changes, and the 72-hour override.
+description: How Obsign watches your identity for unexpected changes, and the 72 hours you have to undo one.
 ---
 
 Obsign continuously checks that your identity document (your DID) still says
@@ -24,26 +24,31 @@ you last approved.
 
 :::caution[Change detected]
 The identity document changed in a way you did not initiate. You have a window
-to review and, if needed, override it.
+to review and, if needed, undo it.
 :::
 
 :::danger[Action needed]
-An override window is closing, or a change would remove your ability to
+The time to undo a change is running out, or a change would remove your ability to
 recover. This state is paired with an explicit label and a persistent banner,
 not a red dot alone.
 :::
 
-## The 72-hour override
+## The 72 hours to undo a change
 
 ATProtocol's PLC directory gives the higher-precedence key a **72-hour window**
 to contest a change. Your device key sits at the top of that list (see
 [Who holds the keys](/user/getting-started/#who-holds-the-keys)), so you hold
 that power:
 
-1. Obsign detects a contested change and starts the countdown.
-2. You review what changed, in plain language.
-3. If it was not you, you sign an override with your device key, and the change
-   is reversed within the window.
+1. Obsign detects a change your device didn't sign and starts the countdown.
+2. The alert says what changed (your handle, your account host or your keys),
+   with the old and new values.
+3. If it wasn't you, tap **Undo this change**. You see what goes back, then your
+   device key signs the undo.
+
+If the alert says **This device no longer controls your identity**, the change put
+another key above yours. Undo it if there's still time. After that, **Claim this
+identity again** works as long as you can still sign in to your account host.
 
 <figure>
   <img src="/screenshots/wallet/alert-detail.png" alt="Obsign alert detail screen showing the contested change and a time-remaining countdown for the recovery window" width="280" />
@@ -51,14 +56,14 @@ that power:
 </figure>
 
 :::tip
-An override is signed by the device key already on your phone — no share to
+An undo is signed by the device key already on your phone — no share to
 reassemble and no scramble in the moment. (Your
 [Shamir backup](/user/backup/) is the separate safety net for getting a key
 back onto a _new_ device.)
 :::
 
 :::note[This page describes did:plc identities]
-Monitoring and the 72-hour override are properties of the PLC directory, so
+Monitoring and the 72-hour undo are properties of the PLC directory, so
 they apply to **did:plc** identities — the default. A
 [did:web identity](/user/getting-started/#advanced-anchor-your-identity-to-a-domain-you-own-didweb)
 is anchored to your domain instead: defending it means defending the domain.

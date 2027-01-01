@@ -213,7 +213,7 @@ const WALLET_SHOTS = [
   {
     out: 'alert-detail',
     scenario: 'alert-active',
-    waitForText: 'Recovery deadline',
+    waitForText: 'Undo this change',
     caption: 'The alert detail with a live recovery-window countdown.',
     rareState: true,
   },

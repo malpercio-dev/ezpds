@@ -41,7 +41,7 @@
     deadline?: Date | null;
     /** Millisecond clock, threaded in so the countdown ticks from the owner's timer. */
     now?: number;
-    /** The one primary affordance the state earns (e.g. "Review & override"). */
+    /** The one primary affordance the state earns (e.g. "Review this change"). */
     action?: Snippet;
     /** A quiet secondary disclosure hanging off the panel (the security checkup). */
     disclosure?: Snippet;

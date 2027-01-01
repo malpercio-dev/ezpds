@@ -76,6 +76,7 @@ The brief is the root [PRODUCT.md](../../PRODUCT.md) + [DESIGN.md](../../DESIGN.
   - `src/lib/handle.ts` — handle assembly + validation shared by create (`HandleScreen`) and change-handle (`ChangeHandleScreen`); `composeHandle`/`isValidLabel` for the served-domain label path, `isValidHandle`/`normalizeHandle` for the custom-domain full-handle path
   - `src/lib/did-web.ts` — did:web identity-document composition + validation shared by the did:web onboarding screens; `didWebFromDomain` (hostname → `did:web`, path/port rejected), `composeDidWebDocument`/`serializeDidWebDocument`, `didWebDocumentUrl`, and the `self`/`custos` hosting split. The did:web peer of `handle.ts`
   - `src/lib/deadline.ts` — 72h PLC recovery-window math (`getDeadline`/`getUrgency`/`formatCountdown`)
+  - `src/lib/change-copy.ts` — the alarm screen's sentences for an unrecognised change, from the core's `ChangeReview`; `firstUndone` picks the change whose 72 hours apply
   - `src/lib/identity-status.ts` — identity panel state derivation; panel-vs-badge `safe` and the load-bearing did:web `isVerified` short-circuit
   - `src/lib/did-doc-utils.ts` — DID-document accessors bridging PLC-directory format and W3C (`did`/`id`, `services` map vs `service` array, rotation-key shape); `extractPdsFromPlcDoc`/`extractHandle`/`truncateDid`/`didMethod`/`isDidWeb`/`isOldModelRecovery` and `normalizePlcDocToW3c`, which the DID-document screens render from
   - `src/lib/protection.ts` — shared Defend derivations; ordering-vs-`activeStrip` rule, worst-state-wins summary
