@@ -2630,7 +2630,7 @@ mod tests {
             "did:plc:abc123",
             Some("bafkreiabc"),
             1_700_000_000,
-            "nonce-mod",
+            &fresh_nonce(),
         )
         .expect("build signed blob lookup");
         assert_eq!(
@@ -2782,7 +2782,7 @@ mod tests {
             Some("bafkreiabc"),
             true,
             1_700_000_000,
-            "nonce-td",
+            &fresh_nonce(),
         )
         .expect("build signed blob takedown");
         assert_eq!(
