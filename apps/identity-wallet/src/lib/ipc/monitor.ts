@@ -1,6 +1,22 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { OpDiff } from './claim';
+import type { ChangeDetails } from './recovery';
 
 // ── PLC Monitoring ──────────────────────────────────────────────────────────
+
+/** What an unrecognised operation changed. Matches ChangeKind in change_confirmation.rs. */
+export type ChangeKind = 'handleOnly' | 'hostOrKeys' | 'deviceKeyNotFirst';
+
+/**
+ * An unrecognised operation compared with the live one before it.
+ * Matches ChangeReview in change_confirmation.rs.
+ */
+export interface ChangeReview extends ChangeDetails {
+  kind: ChangeKind;
+  /** Whether this device's key is first in the identity as it is now. */
+  deviceKeyFirst: boolean;
+  diff: OpDiff;
+}
 
 /**
  * An unauthorized PLC operation detected by the monitor.
@@ -15,6 +31,8 @@ export interface UnauthorizedChange {
   signingKey: string | null;
   /** The raw PLC operation JSON for display in alert detail. */
   operation: unknown;
+  /** What it changed. Absent when the log doesn't show it. */
+  review?: ChangeReview;
 }
 
 /**

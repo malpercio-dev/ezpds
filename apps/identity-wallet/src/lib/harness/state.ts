@@ -11,7 +11,7 @@
  * and bound agents), plus the transient state the multi-step create / claim /
  * migration flows thread across commands.
  */
-import type { SweepRecord, UnauthorizedChange } from '$lib/ipc';
+import type { ChangeReview, SweepRecord, UnauthorizedChange } from '$lib/ipc';
 import type {
   AgentSummary,
   AgentAuditEvent,
@@ -631,13 +631,31 @@ export function seedRepoBackup(did: string): FakeRepoBackup {
   };
 }
 
-/** Build a fake unauthorized-change alert for the migration/recovery surfaces. */
-export function seedAlert(seed: string, createdAt: string): UnauthorizedChange {
+/** A change review that shows no difference, with `changes` laid over it. */
+export function seedReview(changes: Partial<ChangeReview>): ChangeReview {
+  return {
+    kind: 'hostOrKeys',
+    deviceKeyFirst: true,
+    diff: { addedKeys: [], removedKeys: [], changedServices: [], prevCid: null },
+    handleChange: null,
+    changedVerificationMethods: [],
+    keyOrderChanged: false,
+    ...changes,
+  };
+}
+
+/** Build a fake unauthorized-change alert. Without a `review`, the log didn't show what it did. */
+export function seedAlert(
+  seed: string,
+  createdAt: string,
+  review?: ChangeReview
+): UnauthorizedChange {
   return {
     cid: `bafyharness${hashToken(seed)}`,
     createdAt,
     signingKey: fakeDeviceKeyId(`${seed}:attacker`),
     operation: { type: 'plc_operation', note: 'harness-injected unauthorized change' },
+    review,
   };
 }
 

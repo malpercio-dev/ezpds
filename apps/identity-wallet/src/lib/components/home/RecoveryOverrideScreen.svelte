@@ -49,31 +49,31 @@
   function describeRecoveryError(raw: unknown, phase: 'build' | 'submit'): string {
     if (!isCodedError(raw)) {
       return phase === 'build'
-        ? 'Couldn’t prepare the override. Please try again.'
-        : 'The override wasn’t submitted. Please try again.';
+        ? 'Couldn’t prepare the undo. Please try again.'
+        : 'The undo wasn’t submitted. Please try again.';
     }
     const err = raw as RecoveryError;
     switch (err.code) {
       case 'RECOVERY_WINDOW_EXPIRED':
         return phase === 'build'
           ? 'The recovery window has expired. This change can no longer be reversed.'
-          : 'The recovery window has expired. This override can no longer be submitted.';
+          : 'The recovery window has expired. The undo can no longer be submitted.';
       case 'SIGNING_FAILED':
-        return 'This device couldn’t sign the override. Nothing was submitted — try again.';
+        return 'This device couldn’t sign the undo. Nothing was submitted — try again.';
       case 'IDENTITY_NOT_FOUND':
-        return 'This wallet doesn’t hold the key for this identity, so it can’t sign the override.';
+        return 'This wallet doesn’t hold the key for this identity, so it can’t sign the undo.';
       case 'UNAUTHORIZED_CHANGE_NOT_FOUND':
         return 'The flagged change is no longer in this identity’s public history. Go back and review the history again.';
       case 'EARLIER_CHANGE_EXPIRED':
         return 'Reversing this change would also reverse an earlier one, and the recovery window for that one has expired. Nothing was signed.';
       case 'DEVICE_KEY_OUTRANKED':
-        return 'This device’s key doesn’t rank above the key that made this change, so the public record wouldn’t accept an override. Nothing was signed.';
+        return 'This device’s key doesn’t rank above the key that made this change, so the public record wouldn’t accept an undo. Nothing was signed.';
       case 'UNDO_UNDETERMINED':
         return 'Obsign couldn’t work out from the public record how to safely reverse this change. Nothing was signed.';
       case 'PLC_DIRECTORY_ERROR':
         return phase === 'build'
           ? 'Couldn’t read this identity’s public history. Try again in a moment.'
-          : 'The public record refused the override. Nothing has changed — the flagged operation is still in place. Try again.';
+          : 'The public record refused the undo. Nothing has changed — the flagged operation is still in place. Try again.';
       case 'NETWORK_ERROR':
         return 'Couldn’t reach the identity’s public record. Check your connection and try again.';
       default:
@@ -172,7 +172,7 @@
       <ChevronLeftIcon />
       Back
     </button>
-    <h2 class="appbar-title">Review override</h2>
+    <h2 class="appbar-title">Review undo</h2>
     <UrgencyBadge {urgency} {deadline} now={countdown.now} />
   </div>
 
@@ -198,7 +198,7 @@
       </div>
     {:else if signedOp}
       <div class="block u-stack-sm">
-        <p class="block-label u-block-label">This override will</p>
+        <p class="block-label u-block-label">This will</p>
         {#if changesNothing}
           <p class="no-changes">Your identity already matches what this would restore.</p>
         {:else}
@@ -260,15 +260,15 @@
         onpointercancel={holdEnd}
         onkeydown={holdKeydown}
         onkeyup={holdKeyup}
-        aria-label="Press and hold to override"
+        aria-label="Press and hold to undo"
       >
         <span class="hold-fill" style="transform: scaleX({holdFill})"></span>
         <span class="hold-label">
-          {#if submitting}Submitting…{:else if isExpired}Recovery window expired{:else}Hold to override{/if}
+          {#if submitting}Submitting…{:else if isExpired}Recovery window expired{:else}Hold to undo{/if}
         </span>
       </button>
       {#if !isExpired && !submitting}
-        <p class="hint">Press and hold — this can’t be undone</p>
+        <p class="hint">Press and hold. This can’t be taken back.</p>
       {/if}
     {/if}
     <Button variant="secondary" onclick={onback} disabled={loading || submitting}>Cancel</Button>

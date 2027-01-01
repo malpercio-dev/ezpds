@@ -51,6 +51,9 @@ pub enum ChangeKind {
 #[serde(rename_all = "camelCase")]
 pub struct ChangeReview {
     pub kind: ChangeKind,
+    /// Whether this device's key is first in the identity as it is now, whatever this operation
+    /// did: claiming the identity again restores it without ending the alarm.
+    pub device_key_first: bool,
     pub diff: OpDiff,
     #[serde(flatten)]
     pub details: ChangeDetails,
@@ -134,7 +137,8 @@ fn review(
     let now = read_operation(&live, live.len() - 1).ok()?;
 
     let ranks_first = |keys: &[String]| keys.first() == Some(&device_key.0);
-    let kind = if !ranks_first(&after.rotation_keys) || !ranks_first(&now.rotation_keys) {
+    let device_key_first = ranks_first(&now.rotation_keys);
+    let kind = if !device_key_first || !ranks_first(&after.rotation_keys) {
         ChangeKind::DeviceKeyNotFirst
     } else if before.also_known_as != after.also_known_as
         && before.rotation_keys == after.rotation_keys
@@ -150,6 +154,7 @@ fn review(
     let before = OpState::from(before);
     Some(ChangeReview {
         kind,
+        device_key_first,
         diff: build_op_diff(&before, &after, &before_cid),
         details: change_details(&before, &after),
     })
@@ -683,6 +688,22 @@ mod tests {
 
     /// What the alarm screen gets to describe a change, and what the device key signs.
     #[tokio::test]
+    async fn the_review_says_whether_this_device_is_first_now() {
+        let mut wallet = Wallet::new().await;
+        let (device, host) = (&wallet.device, &wallet.host);
+        wallet.history.push(&[host, device], "a.test", host);
+        let review = wallet.sweep().await[0].review.clone().expect("review");
+        assert_eq!(review.kind, ChangeKind::DeviceKeyNotFirst);
+        assert!(!review.device_key_first);
+
+        let (device, host) = (&wallet.device, &wallet.host);
+        wallet.history.push(&[device, host], "a.test", device);
+        let review = wallet.sweep().await[0].review.clone().expect("review");
+        assert_eq!(review.kind, ChangeKind::DeviceKeyNotFirst);
+        assert!(review.device_key_first);
+    }
+
+    #[tokio::test]
     async fn the_review_shows_before_and_after() {
         let mut wallet = Wallet::new().await;
         let added = PlcKey::generate();
@@ -713,6 +734,7 @@ mod tests {
         let json = serde_json::to_value(&open[0]).unwrap();
         assert_eq!(json["review"]["kind"], "hostOrKeys");
         assert_eq!(json["review"]["keyOrderChanged"], false);
+        assert_eq!(json["review"]["deviceKeyFirst"], true);
 
         // The stored record keeps only the change itself.
         let stored = wallet.core.identities().get_plc_alerts(DID).unwrap();

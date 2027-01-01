@@ -28,19 +28,23 @@ export interface ValueChange {
   new: string | null;
 }
 
+/** The parts of a before/after that OpDiff has no field for. Matches ChangeDetails in recovery.rs. */
+export interface ChangeDetails {
+  /** The handle, if it changes. */
+  handleChange: ValueChange | null;
+  /** Verification methods (the signing key among them) that change. */
+  changedVerificationMethods: ValueChange[];
+  /** Rotation keys present before and after swap rank. */
+  keyOrderChanged: boolean;
+}
+
 /**
  * Signed recovery operation ready for review and submission.
  * Matches SignedRecoveryOp struct in recovery.rs with #[serde(rename_all = "camelCase")].
  */
-export interface SignedRecoveryOp {
+export interface SignedRecoveryOp extends ChangeDetails {
   /** Human-readable diff of what the recovery operation changes. */
   diff: OpDiff;
-  /** The handle, if the override changes it. */
-  handleChange: ValueChange | null;
-  /** Verification methods (the signing key among them) the override changes. */
-  changedVerificationMethods: ValueChange[];
-  /** Rotation keys present before and after swap rank. */
-  keyOrderChanged: boolean;
   /** The signed PLC operation JSON, ready to POST to plc.directory. */
   signedOp: Record<string, unknown>;
 }

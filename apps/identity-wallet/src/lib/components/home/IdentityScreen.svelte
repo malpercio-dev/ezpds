@@ -211,7 +211,7 @@
   <StatusPanel urgency={panel.urgency} {verified} {detail} deadline={panel.deadline} {now}>
     {#snippet action()}
       {#if panel.urgency === 'critical' || panel.urgency === 'expired'}
-        <Button onclick={() => onalert(changes)}>Review &amp; override</Button>
+        <Button onclick={() => onalert(changes)}>Review this change</Button>
       {:else if panel.urgency === 'warning' && onrecover}
         <Button onclick={onrecover}>Recover this identity</Button>
       {/if}

@@ -167,6 +167,12 @@ handle. Each kind needs its own sentence. Draft text, in the user register:
 | Confirm button | **I made this change** |
 | Device key not first | **This device no longer controls your identity.** Another key now ranks above it. |
 
+*Built so far:* the alarm copy, old and new values, **Undo this change** and the device-key-not-first
+state (`change-copy.ts`, `AlertDetailScreen.svelte`). `review` gained `deviceKeyFirst`, because claiming
+the identity again puts this device first without ending the alarm, and the last row would then be false.
+That state doesn't link to removal: **Remove identity** starts by deleting the account on its host. The
+confirm and withdraw rows are still to come.
+
 "Undo" replaces "Review & override" on this tier. The dismiss action stays "Not now" and stays
 in-memory: it is still not a confirmation.
 

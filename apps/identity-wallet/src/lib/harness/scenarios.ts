@@ -12,12 +12,16 @@ import {
   fakePlcDid,
   seedAgent,
   seedAlert,
+  seedReview,
+  fakeDeviceKeyId,
   seedAppPassword,
   seedIdentity,
   upsertIdentity,
   HARNESS_AGENT_SCOPES,
+  type FakeIdentity,
   type WalletState,
 } from './state';
+import type { ChangeReview } from '$lib/ipc';
 
 /** The canonical wallet scenario names. */
 export type ScenarioName =
@@ -33,6 +37,11 @@ export type ScenarioName =
   | 'alert-critical'
   | 'alert-expired'
   | 'alert-multi'
+  | 'alert-host'
+  | 'alert-keys'
+  | 'alert-device-key-outranked'
+  | 'alert-unreadable'
+  | 'alert-two-changes'
   | 'migration-in-flight'
   | 'migration-spaces'
   | 'migration-spaces-unsupported'
@@ -216,7 +225,7 @@ export const scenarios: Record<ScenarioName, () => WalletState> = {
   'alert-critical': () => alertScenario(69),
 
   // Past the window — `expired`, the ashen "the moment to act has passed" state, and the
-  // only one that reaches `AlertDetailScreen`'s disabled "Recovery window expired" button.
+  // only one that reaches `AlertDetailScreen`'s disabled "Recovery window closed" button.
   'alert-expired': () => alertScenario(73),
 
   // Two identities in alarm at once — the only preset that reaches the *multi*-identity
@@ -227,11 +236,43 @@ export const scenarios: Record<ScenarioName, () => WalletState> = {
     const state = emptyWalletState();
     state.pdsUrl = DEFAULT_PDS_URL;
     const alice = seedIdentity({ handle: 'alice.harness.pds.local' });
-    alice.alerts = [seedAlert(alice.did, isoHoursAgo(2))];
+    alice.alerts = [seedAlert(alice.did, isoHoursAgo(2), handleReview(alice))];
     const bob = seedIdentity({ handle: 'bob.harness.pds.local', deviceKeyIsRoot: false });
-    bob.alerts = [seedAlert(bob.did, isoHoursAgo(69))];
+    bob.alerts = [seedAlert(bob.did, isoHoursAgo(69), handleReview(bob))];
     upsertIdentity(state, alice);
     upsertIdentity(state, bob);
+    return state;
+  },
+
+  // One preset per kind of change the alarm screen describes. The age presets above are all
+  // handle changes.
+  'alert-host': () => alertScenario(2, hostReview),
+
+  'alert-keys': () =>
+    alertScenario(2, (i) => seedReview({ diff: { ...noDiff, addedKeys: [otherKey(i)] } })),
+
+  // Another key was put above this device's: the only preset with "claim again".
+  'alert-device-key-outranked': () =>
+    alertScenario(2, (i) =>
+      seedReview({
+        kind: 'deviceKeyNotFirst',
+        deviceKeyFirst: false,
+        diff: { ...noDiff, addedKeys: [otherKey(i)] },
+      })
+    ),
+
+  // The log didn't show what the operation did, so there is no before and after.
+  'alert-unreadable': () => alertScenario(2, () => undefined),
+
+  // A handle change and then a host change on one identity, the second built on the first, so
+  // undoing either undoes both and the earlier one's deadline covers both.
+  'alert-two-changes': () => {
+    const state = alertScenario(60);
+    const identity = state.identities[0];
+    const first = identity.alerts[0];
+    const second = seedAlert(`${identity.did}:second`, isoHoursAgo(2), hostReview());
+    second.operation = { type: 'plc_operation', prev: first.cid };
+    identity.alerts = [first, second];
     return state;
   },
 
@@ -657,13 +698,37 @@ export function buildScenario(name: string): WalletState {
  * clock, so the caller picks the urgency band by picking the age and nothing else varies
  * between the four alert presets.
  */
-function alertScenario(hoursAgo: number): WalletState {
+function alertScenario(
+  hoursAgo: number,
+  review: (identity: FakeIdentity) => ChangeReview | undefined = handleReview
+): WalletState {
   const state = emptyWalletState();
   state.pdsUrl = DEFAULT_PDS_URL;
   const identity = seedIdentity({ handle: 'alice.harness.pds.local' });
-  identity.alerts = [seedAlert(identity.did, isoHoursAgo(hoursAgo))];
+  identity.alerts = [seedAlert(identity.did, isoHoursAgo(hoursAgo), review(identity))];
   upsertIdentity(state, identity);
   return state;
+}
+
+const noDiff = seedReview({}).diff;
+
+const otherKey = (identity: FakeIdentity) => fakeDeviceKeyId(`${identity.did}:attacker`);
+
+function handleReview(identity: FakeIdentity): ChangeReview {
+  return seedReview({
+    kind: 'handleOnly',
+    handleChange: { id: 'handle', old: identity.handle, new: 'changed.example.com' },
+  });
+}
+
+function hostReview(): ChangeReview {
+  const service = {
+    id: 'atproto_pds',
+    changeType: 'modified' as const,
+    oldEndpoint: DEFAULT_PDS_URL,
+    newEndpoint: 'https://new-host.example.com',
+  };
+  return seedReview({ diff: { ...noDiff, changedServices: [service] } });
 }
 
 function isoHoursAgo(hours: number): string {
