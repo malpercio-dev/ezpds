@@ -19,6 +19,8 @@ export type AuditChip = 'active' | 'ready' | 'revoked' | 'error' | 'pending' | '
 export const AUDIT_ACTIONS = [
   'account_takedown',
   'account_restore',
+  'blob_takedown',
+  'blob_restore',
   'credentials_revoked',
   'claim_codes_minted',
   'claim_code_revoked',
@@ -30,23 +32,29 @@ export const AUDIT_ACTIONS = [
   'email_updated',
   'reset_token_issued',
   'signing_key_created',
+  'space_takedown',
+  'space_restore',
   'repo_resynced',
 ] as const;
 
 /**
  * Map an action to its chip tone. Destructive interventions get the critical tone,
- * the one restorative action the safe tone, and everything additive/neutral stays
+ * the restorative ones the safe tone, and everything additive/neutral stays
  * informational — tone always rides with a text label, never color alone.
  */
 export function chipFor(event: AuditEventEntry): { chip: AuditChip; label: string } {
   switch (event.action) {
     case 'account_takedown':
+    case 'blob_takedown':
+    case 'space_takedown':
     case 'credentials_revoked':
     case 'claim_code_revoked':
     case 'device_revoked':
     case 'transfer_cancelled':
       return { chip: 'revoked', label: event.outcome };
     case 'account_restore':
+    case 'blob_restore':
+    case 'space_restore':
       return { chip: 'ready', label: event.outcome };
     default:
       return { chip: 'info', label: event.outcome };

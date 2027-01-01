@@ -103,27 +103,29 @@ async fn revoke_admin_device(
     relay_client::revoke_device(&pairing_id, &device_id).await
 }
 
-/// Report an account's takedown status from the given pairing's relay — the moderation
-/// screen's lookup. Id-addressed so a concurrent active-pairing switch can't redirect
+/// Report the takedown status of an account, or of its blob `blob`, from the given
+/// pairing's relay — the moderation screen's lookup. Id-addressed so a concurrent active-pairing switch can't redirect
 /// which relay is asked.
 #[tauri::command]
 async fn get_subject_status(
     pairing_id: String,
     did: String,
+    blob: Option<String>,
 ) -> Result<relay_client::SubjectStatus, relay_client::RelayClientError> {
-    relay_client::get_subject_status(&pairing_id, &did).await
+    relay_client::get_subject_status(&pairing_id, &did, blob.as_deref()).await
 }
 
-/// Apply or clear an account-level takedown on the given pairing's relay. The one
-/// operator action with deliberate friction: the UI arms an explicit confirmation and
+/// Apply or clear a takedown of an account, or of its blob `blob`, on the given pairing's
+/// relay. An operator action with deliberate friction: the UI arms an explicit confirmation and
 /// runs the biometric gate before invoking this.
 #[tauri::command]
 async fn update_subject_status(
     pairing_id: String,
     did: String,
+    blob: Option<String>,
     applied: bool,
 ) -> Result<relay_client::SubjectStatus, relay_client::RelayClientError> {
-    relay_client::update_subject_status(&pairing_id, &did, applied).await
+    relay_client::update_subject_status(&pairing_id, &did, blob.as_deref(), applied).await
 }
 
 /// Fetch an account's usage metrics (records/commits/blobs, total bytes, last-active)

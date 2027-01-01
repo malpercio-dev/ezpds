@@ -180,13 +180,18 @@ export function buildRegistry(state: AdminState): Registry {
     },
 
     get_subject_status: (args): SubjectStatus =>
-      subjectStatus(requireRelay(state, String(args.pairingId ?? '')), String(args.did ?? '')),
+      subjectStatus(
+        requireRelay(state, String(args.pairingId ?? '')),
+        String(args.did ?? ''),
+        args.blob as string | undefined,
+      ),
 
     update_subject_status: (args): SubjectStatus => {
       const relay = requireRelay(state, String(args.pairingId ?? ''));
       const did = String(args.did ?? '');
-      relay.takedowns[did] = Boolean(args.applied);
-      return subjectStatus(relay, did);
+      const blob = args.blob as string | undefined;
+      relay.takedowns[takedownKey(did, blob)] = Boolean(args.applied);
+      return subjectStatus(relay, did, blob);
     },
 
     get_account_usage: (args): AccountUsage => {
@@ -439,10 +444,17 @@ export function buildRegistry(state: AdminState): Registry {
   };
 }
 
-function subjectStatus(relay: FakeRelay, did: string): SubjectStatus {
+/** Where `FakeRelay.takedowns` files an account, or one of its blobs. */
+function takedownKey(did: string, blob?: string): string {
+  return blob ? `${did}/${blob}` : did;
+}
+
+function subjectStatus(relay: FakeRelay, did: string, blob?: string): SubjectStatus {
   return {
-    subject: { $type: 'com.atproto.admin.defs#repoRef', did },
-    takedown: { applied: relay.takedowns[did] ?? false },
+    subject: blob
+      ? { $type: 'com.atproto.admin.defs#repoBlobRef', did, cid: blob }
+      : { $type: 'com.atproto.admin.defs#repoRef', did },
+    takedown: { applied: relay.takedowns[takedownKey(did, blob)] ?? false },
   };
 }
 

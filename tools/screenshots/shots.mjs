@@ -326,7 +326,7 @@ const ADMIN_SHOTS = [
     out: 'moderation',
     scenario: 'single-relay',
     goto: '/moderation',
-    caption: 'Account takedown/restore and credential revocation, each armed and gated.',
+    caption: 'Account and blob takedown/restore and credential revocation, each armed and gated.',
   },
   {
     out: 'audit',

@@ -80,12 +80,13 @@ share sheet, and server-side self-revoke (Phase 8). Wired:
   of that wire shape pinned by a deserialization test), `revoke_device` (signed remote
   revoke of ANOTHER device on that pairing's relay; a self-target is refused with
   `SELF_REVOKE_NOT_ALLOWED` before signing — self-revoke is `revoke_self`, which also
-  removes the local pairing), `get_subject_status`/`update_subject_status` (signed account
+  removes the local pairing), `get_subject_status`/`update_subject_status` (signed account or blob
   takedown lookup/write against `com.atproto.admin.getSubjectStatus`/`updateSubjectStatus` for
-  an id-addressed pairing; the GET signs the **bare path** and appends `?did=` to the URL only —
+  an id-addressed pairing; the GET signs the **bare path** and appends `?did=` (plus `&blob=<cid>` for a blob) to the URL only —
   the relay verifies `uri.path()`, query excluded — and the POST body is exactly
-  `{subject: {$type, did}, takedown: {applied}}`, pinned because the relay's subject parse is
-  deny-unknown-fields), `get_account_usage`/`get_account_storage` (signed GETs against
+  `{subject: {$type, did[, cid]}, takedown: {applied}}`, pinned because the relay's subject parse is
+  deny-unknown-fields; an answer about a different subject is a `BadResponse`, because a relay
+  predating blob takedowns ignores `blob` and reports on the account), `get_account_usage`/`get_account_storage` (signed GETs against
   `/v1/accounts/{did}/usage`/`…/storage` for an id-addressed pairing; the DID rides in the
   *path*, so it is inside the signed envelope — a metrics signature is bound to its account;
   `AccountStorage` also carries `uploadedBlobCount`/`uploadedBlobBytes`, the first-uploader
@@ -163,9 +164,9 @@ share sheet, and server-side self-revoke (Phase 8). Wired:
   `list_admin_devices(pairing_id)` (signed device list from that pairing's relay),
   `revoke_admin_device(pairing_id, device_id)` (signed remote revoke of another device;
   self-target → `SELF_REVOKE_NOT_ALLOWED`),
-  `get_subject_status(pairing_id, did)` (signed takedown-status lookup; unknown DID →
-  `RELAY_REJECTED` 404), `update_subject_status(pairing_id, did, applied)` (signed
-  account takedown/restore; idempotent server-side, returns the resulting state),
+  `get_subject_status(pairing_id, did, blob?)` (signed takedown-status lookup; unknown DID or blob →
+  `RELAY_REJECTED` 404), `update_subject_status(pairing_id, did, blob?, applied)` (signed
+  account or blob takedown/restore; idempotent server-side, returns the resulting state),
   `get_account_usage(pairing_id, did)` / `get_account_storage(pairing_id, did)` (signed
   per-account usage/storage metrics reads; same error surface as the status lookup),
   `list_accounts(pairing_id, limit?, cursor?, status?, q?)` (signed account-list page read),
@@ -263,7 +264,9 @@ share sheet, and server-side self-revoke (Phase 8). Wired:
   a second, independently-armed two-tap + biometric-gated destructive action that sweeps every
   credential of the looked-up account (sessions, app passwords, OAuth grants, transfer-device
   tokens — never the main password) and renders the relay's literal per-family counts as a
-  fact sheet, no optimistic edit. The usage/storage readout that used to load here lives on
+  fact sheet, no optimistic edit. Last comes **Blob takedown**: a CID lookup scoped to the
+  looked-up account, then the same controls as the account takedown (one shared snippet), with
+  its own staleness check on the CID field. Any write in flight locks all three. The usage/storage readout that used to load here lives on
   **Account detail** now, restoring this screen to its destructive framing only),
   **Codes** (`src/routes/codes/` — the claim-code inventory:
   every code minted on ONE relay with its derived lifecycle status (`pending`/`redeemed`/
