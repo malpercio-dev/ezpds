@@ -1,6 +1,6 @@
 # obsign-core
 
-Last verified: 2026-11-10
+Last verified: 2026-12-31
 
 ## Purpose
 
@@ -27,6 +27,7 @@ The Obsign wallet's platform-free core ([ADR-0039](../../docs/architecture/decis
 | `src/blob_backup.rs` | user-held media backup: CID-verified incremental iCloud mirror + per-blob-degrading restore; also feeds the migration blob drain (`mirror_fallback_blob`) and the background sweep — see module doc |
 | `src/create_flow.rs` | the create flow (the door that creates a new identity on a Custos PDS): `create_account`, the did:plc ceremony and the did:web ceremony pair, `confirm_share_backup`, `register_handle`, `register_created_identity`, the domains read and the handle-propagation poll, plus the three cross-step Keychain accounts (`device-token`, `session-token`, `did`) the shell's startup reconcile reads; ordering and the global-key aliasing in the module doc |
 | `src/import_did_web.rs` | importing an existing did:web identity (no PDS account, no ceremony): resolve the live document, register the DID, mint the per-DID device key — see module doc |
+| `src/change_confirmation.rs` | "This was me": what each unrecognised operation changed, whether the user may confirm it, and the device-signed confirmations that `plc_monitor` leaves out of the alarms (confirm, withdraw, list) — rules in the module doc |
 | `src/claim.rs` | the 5-command PLC claim pipeline (password source login per ADR-0021; a claim changes nothing but inserting the device key) — see module doc |
 | `src/disaster_recovery.rs` | sovereign disaster recovery ("Rebuild from backup"): two guarded PLC ops around an offline-JWT `createAccount` + iCloud-CAR import; sequencing and the anti-lockout rule in the module doc |
 | `src/endpoint_repair.rs` | sovereign `atproto_pds`-endpoint repair (device-key-signed, direct to plc.directory; new host probed first); the endpoint-string-only guard and its no-op reconcile in the module doc |
@@ -40,7 +41,7 @@ The Obsign wallet's platform-free core ([ADR-0039](../../docs/architecture/decis
 | `src/oauth_consent.rs` | wallet-confirmed OAuth consent client (preview by code / by QR `request_id`, device-key-signed approve); envelope contents and Phase C match-code rules in the module doc |
 | `src/password_unlock.rs` | the password origin for the shared session record on non-sovereign hosts: capability-driven route choice (unreached ⇒ SOVEREIGN) + `createSession` → bind → persist — see module doc |
 | `src/preferences.rs` | the in-app appearance preference (`appearance-preference`): Keychain is the durable truth, the frontend's localStorage mirror is pre-paint only, a corrupt value reads as absent |
-| `src/plc_monitor.rs` | background (the `PlcCheck` job it requests, and the shell's 15-minute timer) + foreground PLC sweeps over did:plc identities only (omission is not a verdict), the standing unauthorized changes each reports until nullified, `absorb_log` (the one way a flow advances the cached audit log), and the fold-based sweep history behind the Protection surface — set rule, degradation contract, and fold rules in the module doc |
+| `src/plc_monitor.rs` | background (the `PlcCheck` job it requests, and the shell's 15-minute timer) + foreground PLC sweeps over did:plc identities only (omission is not a verdict), the standing unauthorized changes each reports until nullified or confirmed, `absorb_log` (the one way a flow advances the cached audit log), and the fold-based sweep history behind the Protection surface — set rule, degradation contract, and fold rules in the module doc |
 | `src/recovery.rs` | the recovery override: fork-point counter-op signed by the device key, inside plc.directory's 72-hour window — see module doc |
 | `src/rekey.rs` | additive-only re-key of pre-inversion `[device, PDS]` accounts onto the client-share model; owns the per-DID Share 1 slot (`recovery-share-1:{did}`) and its synced-store accessors — see module doc |
 | `src/repo_backup.rs` | user-held posts backup, sibling of `blob_backup.rs`: client-validated full-CAR `getRepo` snapshot into the same iCloud container (no session); `mirror_repo_car` is the migration/disaster-recovery repo source — see module doc |

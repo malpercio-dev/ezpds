@@ -40,7 +40,7 @@ export interface SignedRecoveryOp {
   /** Verification methods (the signing key among them) the override changes. */
   changedVerificationMethods: ValueChange[];
   /** Rotation keys present before and after swap rank. */
-  keyOrderRestored: boolean;
+  keyOrderChanged: boolean;
   /** The signed PLC operation JSON, ready to POST to plc.directory. */
   signedOp: Record<string, unknown>;
 }

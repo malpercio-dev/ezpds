@@ -98,6 +98,9 @@ commands! {
     [sync state] clear_notification_failures = crate::notifications::clear_notification_failures() -> ();
     [sync] take_pending_notification_route = crate::notification_routes::take_pending_notification_route() -> Option<crate::notification_routes::PendingNotificationRoute>;
     [async state] check_identity_status = crate::plc_monitor::check_identity_status() -> Result<Vec<crate::plc_monitor::IdentityStatus>, crate::plc_monitor::MonitorError>;
+    [async state] confirm_identity_change = crate::change_confirmation::confirm_identity_change(did: String, operation_cid: String) -> Result<Vec<crate::plc_monitor::UnauthorizedChange>, crate::change_confirmation::ConfirmError>;
+    [sync state] withdraw_identity_change = crate::change_confirmation::withdraw_identity_change(did: String, operation_cid: String) -> Result<(), crate::change_confirmation::ConfirmError>;
+    [sync state] list_confirmed_changes = crate::change_confirmation::list_confirmed_changes(did: String) -> Result<Vec<crate::change_confirmation::ConfirmedChange>, crate::change_confirmation::ConfirmError>;
     [sync state] get_monitor_history = crate::plc_monitor::get_monitor_history() -> crate::plc_monitor::MonitorHistory;
     [async state] build_recovery_override_cmd = crate::recovery::build_recovery_override_cmd(did: String, operation_cid: String) -> Result<crate::recovery::SignedRecoveryOp, crate::recovery::RecoveryError>;
     [async state] build_repo_key_rotation_cmd = crate::rotate_repo_key::build_repo_key_rotation_cmd(did: String) -> Result<crate::rotate_repo_key::SignedRotationOp, crate::rotate_repo_key::RotationError>;

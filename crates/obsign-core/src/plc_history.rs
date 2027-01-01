@@ -35,7 +35,7 @@ impl PlcKey {
         }
     }
 
-    fn sign(&self, data: &[u8]) -> Result<Vec<u8>, crypto::CryptoError> {
+    pub fn sign(&self, data: &[u8]) -> Result<Vec<u8>, crypto::CryptoError> {
         use p256::ecdsa::{signature::Signer, Signature, SigningKey};
         let key = SigningKey::from_slice(&self.scalar).expect("scalar");
         let signature: Signature = key.sign(data);
@@ -53,14 +53,26 @@ impl PlcHistory {
 
     /// Append an operation listing `keys` and `handle`, signed by `signer`. Returns its CID.
     pub fn push(&mut self, keys: &[&PlcKey], handle: &str, signer: &PlcKey) -> String {
+        self.push_with(keys, keys[0], handle, "https://pds.test", signer)
+    }
+
+    /// [`Self::push`], choosing the signing key and the host address too.
+    pub fn push_with(
+        &mut self,
+        keys: &[&PlcKey],
+        signing_key: &PlcKey,
+        handle: &str,
+        endpoint: &str,
+        signer: &PlcKey,
+    ) -> String {
         let service = crypto::PlcService {
             service_type: "AtprotoPersonalDataServer".to_string(),
-            endpoint: "https://pds.test".to_string(),
+            endpoint: endpoint.to_string(),
         };
         let signed = crypto::build_did_plc_rotation_op(
             self.live_head().unwrap_or("bafy_before"),
             keys.iter().map(|k| k.id.clone()).collect(),
-            [("atproto".to_string(), keys[0].id.clone())].into(),
+            [("atproto".to_string(), signing_key.id.clone())].into(),
             vec![format!("at://{handle}")],
             [("atproto_pds".to_string(), service)].into(),
             |data| signer.sign(data),

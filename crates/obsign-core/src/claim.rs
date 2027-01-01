@@ -79,7 +79,7 @@ pub struct VerifiedClaimOp {
 }
 
 /// Diff of changes between current DID document and proposed operation.
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, PartialEq, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OpDiff {
     /// Keys being added in this operation
@@ -105,7 +105,7 @@ pub enum ChangeType {
 }
 
 /// Change to a service endpoint in the DID document.
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, PartialEq, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceChange {
     /// Service ID (e.g., "atproto_pds")

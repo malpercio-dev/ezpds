@@ -35,10 +35,22 @@ type Item = (Vec<u8>, Accessibility);
 #[derive(Default)]
 pub struct MemKeyStore {
     items: Mutex<HashMap<(bool, String), Item>>,
+    failing: Mutex<Option<String>>,
 }
 
 impl MemKeyStore {
+    /// Make reads of `account` fail, as a locked or faulty Keychain would; `None` ends it.
+    pub fn fail_reads_of(&self, account: Option<&str>) {
+        *lock(&self.failing) = account.map(String::from);
+    }
+
     fn get_in(&self, cloud: bool, account: &str) -> Result<Vec<u8>, KeyStoreError> {
+        if lock(&self.failing).as_deref() == Some(account) {
+            return Err(KeyStoreError::Platform {
+                code: -1,
+                message: "told to fail".to_string(),
+            });
+        }
         lock(&self.items)
             .get(&(cloud, account.to_string()))
             .map(|(data, _)| data.clone())

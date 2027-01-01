@@ -16,6 +16,7 @@ pub mod app_passwords;
 pub mod backup_policy;
 pub mod backup_store;
 pub mod blob_backup;
+pub mod change_confirmation;
 pub mod claim;
 pub mod create_flow;
 pub mod device_key;

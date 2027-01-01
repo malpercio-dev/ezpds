@@ -130,6 +130,30 @@ loss/compromise has its own runbook: [`docs/operations/master-key-disaster-runbo
 Repo-signing-key rotation is wallet-signed and PDS-submitted under a repo
 write lock ([ADR-0025](../architecture/decisions/0025-wallet-driven-repo-key-rotation.md)).
 
+### Silencing an identity alarm
+
+Obsign raises an alarm for every directory operation its device key didn't sign,
+and the alarm stands until the operation is nullified or the user confirms it.
+The attacker here wants a hostile operation confirmed, or the record of one forged.
+`crates/obsign-core/src/change_confirmation.rs` decides what may be confirmed, from
+the directory's log and not from what the screen sends:
+
+- A confirmation covers one operation, by a CID the wallet recomputes. The next
+  unrecognised operation alarms again.
+- A host or key change can't be confirmed for 72 hours, while the directory would
+  still accept an undo. A change that costs this device's key first place in
+  `rotationKeys`, now or in that operation, never can.
+- The device key signs each confirmation, and every sweep checks the signature. A
+  missing, unreadable or wrongly signed record leaves the alarm showing.
+- Undoing a later change goes back to the last confirmed one, not past it.
+
+What remains: a user can be tricked into confirming a hostile handle change, or a
+host or key change after three days of warnings. The device key still ranks first in
+both cases. Code already running inside the app could request a signature, as it could
+for any other wallet operation. The 72 hours are read from the phone's clock and the
+directory's timestamp. Design:
+[confirm-own-identity-changes](../design-plans/2026-12-30-confirm-own-identity-changes.md).
+
 ### Identity hijack via handle/DID
 
 Handle structural validation rejects bare single-label handles before they're
