@@ -465,6 +465,7 @@ where
     S: atrium_repo::blockstore::AsyncBlockStoreRead + atrium_repo::blockstore::AsyncBlockStoreWrite,
 {
     use futures::StreamExt;
+    use std::collections::VecDeque;
 
     // The MST key for a record is `<collection>/<rkey>`; the trailing slash confines the
     // prefix scan to this exact collection (so `app.bsky.feed.post` won't match
@@ -505,28 +506,27 @@ where
         let mut stream = Box::pin(tree.entries_prefixed(&prefix));
 
         if reverse {
-            // `entries_prefixed` only yields ascending order and atrium-repo exposes no
-            // reverse traversal, so descending order requires materializing the collection
-            // and walking it backwards. Cursor/limit are then applied while walking.
-            let mut all: Vec<(String, Cid)> = Vec::new();
+            // atrium-repo exposes no reverse traversal, so walk up to the cursor keeping only
+            // the last `want` entries. Memory stays proportional to the page; the MST nodes
+            // read do not.
+            let mut window: VecDeque<(String, Cid)> = VecDeque::new();
             while let Some(res) = stream.next().await {
                 let (key, cid) =
                     res.map_err(|e| RecordError::Repo(format!("list entries: {e}")))?;
-                match classify(&key) {
-                    Scan::Take(rkey) => all.push((rkey, cid)),
+                let rkey = match classify(&key) {
+                    Scan::Take(rkey) => rkey,
                     Scan::Skip => continue,
                     Scan::Stop => break,
-                }
-            }
-            for (rkey, cid) in all.into_iter().rev() {
+                };
                 if cursor.is_some_and(|c| rkey.as_str() >= c) {
-                    continue;
-                }
-                entries.push((rkey, cid));
-                if entries.len() == want {
                     break;
                 }
+                if window.len() == want {
+                    window.pop_front();
+                }
+                window.push_back((rkey, cid));
             }
+            entries.extend(window.into_iter().rev());
         } else {
             // Ascending: skip up to and including the cursor, then take `limit + 1` and stop.
             // Memory and block reads stay proportional to the page, not the collection.
