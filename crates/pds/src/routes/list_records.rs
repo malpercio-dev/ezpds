@@ -28,7 +28,8 @@ pub struct ListRecordsParams {
 
 /// GET /xrpc/com.atproto.repo.listRecords?repo=<did>&collection=<nsid>&limit=50&cursor=<rkey>&reverse=false
 ///
-/// List the records in a collection, in MST (rkey) order, with cursor-based pagination.
+/// List the records in a collection, highest rkey first (newest first for TID keys), with
+/// cursor-based pagination. `reverse=true` lists lowest first.
 /// No authentication required (public data).
 pub async fn list_records(
     State(state): State<AppState>,
@@ -78,7 +79,9 @@ pub async fn list_records(
         collection,
         limit,
         params.cursor.as_deref(),
-        params.reverse,
+        // The engine's flag is relative to MST order (ascending). The lexicon leaves the default
+        // order open; the reference PDS's is descending, and clients seek with cursors built for it.
+        !params.reverse,
     )
     .await
     .map_err(|e| {
@@ -151,6 +154,15 @@ mod tests {
         (status, json)
     }
 
+    fn rkeys(page: &serde_json::Value) -> Vec<&str> {
+        page["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["uri"].as_str().unwrap().rsplit('/').next().unwrap())
+            .collect()
+    }
+
     #[tokio::test]
     async fn empty_collection_returns_empty_array() {
         let (state, did) = setup_account_with_repo().await;
@@ -191,15 +203,15 @@ mod tests {
 
         let records = json["records"].as_array().unwrap();
         assert_eq!(records.len(), 2);
-        // MST order is ascending by rkey.
+        // The default order is descending by rkey.
         assert_eq!(
             records[0]["uri"],
-            format!("at://{did}/app.bsky.feed.post/aaa")
+            format!("at://{did}/app.bsky.feed.post/bbb")
         );
-        assert_eq!(records[0]["value"]["text"], "first");
+        assert_eq!(records[0]["value"]["text"], "second");
         assert_eq!(
             records[1]["uri"],
-            format!("at://{did}/app.bsky.feed.post/bbb")
+            format!("at://{did}/app.bsky.feed.post/aaa")
         );
         assert!(records[0]["cid"].as_str().unwrap().starts_with("bafy"));
     }
@@ -241,7 +253,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cursor_paginates_forward() {
+    async fn cursor_pages_through_in_either_order() {
         let (state, did) = setup_account_with_repo().await;
         let token = access_jwt(&state.jwt_secret, &did);
         let app = crate::app::app(state);
@@ -257,38 +269,30 @@ mod tests {
             .await;
         }
 
-        // First page: limit 2 → k1, k2, with a cursor pointing past k2.
-        let (_, page1) = list(
-            &app,
-            &format!("repo={did}&collection=app.bsky.feed.post&limit=2"),
-        )
-        .await;
-        let r1 = page1["records"].as_array().unwrap();
-        assert_eq!(r1.len(), 2);
-        assert_eq!(r1[0]["uri"], format!("at://{did}/app.bsky.feed.post/k1"));
-        assert_eq!(r1[1]["uri"], format!("at://{did}/app.bsky.feed.post/k2"));
-        let cursor = page1["cursor"].as_str().expect("cursor for next page");
-        assert_eq!(cursor, "k2");
+        for (reverse, first, second) in [(false, ["k3", "k2"], "k1"), (true, ["k1", "k2"], "k3")] {
+            let query =
+                format!("repo={did}&collection=app.bsky.feed.post&limit=2&reverse={reverse}");
 
-        // Second page: the remaining record, no further cursor.
-        let (_, page2) = list(
-            &app,
-            &format!("repo={did}&collection=app.bsky.feed.post&limit=2&cursor={cursor}"),
-        )
-        .await;
-        let r2 = page2["records"].as_array().unwrap();
-        assert_eq!(r2.len(), 1);
-        assert_eq!(r2[0]["uri"], format!("at://{did}/app.bsky.feed.post/k3"));
-        assert!(page2.get("cursor").is_none(), "listing is exhausted");
+            let (_, page1) = list(&app, &query).await;
+            assert_eq!(rkeys(&page1), first);
+            let cursor = page1["cursor"].as_str().expect("cursor for next page");
+            assert_eq!(cursor, first[1]);
+
+            let (_, page2) = list(&app, &format!("{query}&cursor={cursor}")).await;
+            assert_eq!(rkeys(&page2), [second]);
+            assert!(page2.get("cursor").is_none(), "listing is exhausted");
+        }
     }
 
+    /// A client that keeps several records under one rkey prefix seeks to them with a cursor just
+    /// above the prefix and reads down. knotless lists a repository's refs and packs this way.
     #[tokio::test]
-    async fn reverse_returns_descending_order() {
+    async fn cursor_above_a_prefix_seeks_to_its_records() {
         let (state, did) = setup_account_with_repo().await;
         let token = access_jwt(&state.jwt_secret, &did);
         let app = crate::app::app(state);
 
-        for rkey in ["k1", "k2", "k3"] {
+        for rkey in ["repo1.a", "repo1.b", "repo2.a"] {
             put(
                 &app,
                 &token,
@@ -301,19 +305,10 @@ mod tests {
 
         let (_, json) = list(
             &app,
-            &format!("repo={did}&collection=app.bsky.feed.post&reverse=true"),
+            &format!("repo={did}&collection=app.bsky.feed.post&cursor=repo1.~"),
         )
         .await;
-        let records = json["records"].as_array().unwrap();
-        assert_eq!(records.len(), 3);
-        assert_eq!(
-            records[0]["uri"],
-            format!("at://{did}/app.bsky.feed.post/k3")
-        );
-        assert_eq!(
-            records[2]["uri"],
-            format!("at://{did}/app.bsky.feed.post/k1")
-        );
+        assert_eq!(rkeys(&json), ["repo1.b", "repo1.a"]);
     }
 
     #[tokio::test]
