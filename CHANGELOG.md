@@ -29,6 +29,8 @@ Changes are collected in `changelog.d/` during development and inserted here whe
 
 - `com.atproto.repo.listRecords` returns the newest records first, and `reverse=true` the oldest first, as Bluesky's PDS does. Public knotless repositories no longer read as empty.
 
+- `com.atproto.space.listRecords` takes and returns a record URI as its `cursor`, as the reference PDS does. A cursor built that way used to return an empty page, so private repositories on apps such as Knotless looked empty after a push. Cursors in the old `collection/rkey` form still work, and a malformed cursor, or one from another space or repo, is now refused with `InvalidCursor`.
+
 - Repository downloads (`com.atproto.sync.getRepo`) no longer get cut off or return a 500 when the account writes to its repo during the download.
 
 - Obsign no longer misses an identity change you didn't approve when it lands just before something you do in the app, and an unfinished claim no longer flags the account's whole history.
