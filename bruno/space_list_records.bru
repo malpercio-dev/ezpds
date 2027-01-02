@@ -30,7 +30,8 @@ docs {
   rkey, cid), which is what the healing path wants — it diffs cids and fetches only what
   changed.
 
-  Ordered by (collection, rkey), descending unless "reverse=true". The cursor is opaque; a
-  page shorter than "limit" is the last one and carries none. A repo the account has
-  never written to lists as empty (200, no records), as on the reference PDS.
+  Ordered by (collection, rkey), descending unless "reverse=true". The cursor is the last
+  record's uri; one that names another space or repo is "InvalidCursor" (400). A page
+  shorter than "limit" is the last one and carries none. A repo the account has never
+  written to lists as empty (200, no records), as on the reference PDS.
 }

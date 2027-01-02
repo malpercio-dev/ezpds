@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use common::{ApiError, ErrorCode};
 use custos_core::lexicon::LexiconParams;
+use custos_core::space_uri::SpaceRef;
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 1000;
@@ -52,7 +53,11 @@ pub async fn space_list_records(
 
     // The lexicon already rejects a `limit` outside [1, 1000], so this only applies the default.
     let limit = params.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    let cursor = params.cursor.as_deref().map(parse_cursor).transpose()?;
+    let cursor = params
+        .cursor
+        .as_deref()
+        .map(|cursor| parse_cursor(cursor, &space, &params.repo))
+        .transpose()?;
 
     let rows = crate::db::space_repos::list_repo_records(
         &state.db,
@@ -75,7 +80,7 @@ pub async fn space_list_records(
     let next = (rows.len() as i64 == limit)
         .then(|| {
             rows.last()
-                .map(|row| format!("{}/{}", row.collection, row.rkey))
+                .map(|row| space.record_uri(&params.repo, &row.collection, &row.rkey))
         })
         .flatten();
 
@@ -101,11 +106,18 @@ pub async fn space_list_records(
     Ok((StatusCode::OK, axum::Json(body)))
 }
 
-/// A cursor is the last row's `collection/rkey`. Opaque to clients — it is only ever echoed back
-/// to the server that issued it — but it must still round-trip into the two keyset columns.
-fn parse_cursor(cursor: &str) -> Result<(String, String), ApiError> {
-    cursor
-        .split_once('/')
+/// A cursor is the last row's record URI, as on the reference PDS. Clients build their own to
+/// start a listing partway into a collection, so the rkey half is a bound and need not be a valid
+/// record key. The bare `collection/rkey` this route used to issue is still accepted.
+///
+/// The collection check is what refuses a URI from another space or repo: its prefix is not
+/// stripped, and `at:space` is not an NSID.
+fn parse_cursor(cursor: &str, space: &SpaceRef, repo: &str) -> Result<(String, String), ApiError> {
+    let path = cursor
+        .strip_prefix(&format!("{}/{repo}/", space.uri))
+        .unwrap_or(cursor);
+    path.split_once('/')
+        .filter(|(collection, _)| repo_engine::validate_collection(collection).is_ok())
         .map(|(collection, rkey)| (collection.to_string(), rkey.to_string()))
-        .ok_or_else(|| ApiError::new(ErrorCode::InvalidRequest, "malformed cursor"))
+        .ok_or_else(|| ApiError::new(ErrorCode::InvalidCursor, "Malformed cursor"))
 }
