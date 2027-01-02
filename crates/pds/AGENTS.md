@@ -203,6 +203,7 @@ the rest. The OAuth endpoints live in [`custos-oauth`](../custos-oauth/AGENTS.md
 | `preference_scope.rs` | shared (non-handler): which preference `$type`s are full-access-only, matching the reference PDS; the personal-details grant is the one divergence (ADR-0033) |
 | `resolve_handle.rs` | `GET /xrpc/com.atproto.identity.resolveHandle` |
 | `resolve_identity.rs` | `GET resolveDid` / `GET resolveIdentity` / `POST refreshIdentity` — shared local→network resolution; the refresh `#identity` change-gate is in the module doc |
+| `update_handle.rs` | `POST /xrpc/com.atproto.identity.updateHandle` — change the authenticated account's handle; a PDS-custodied did:plc account gets a signed `alsoKnownAs`-only PLC op (wallet-sovereign identities go through the wallet flow), then an atomic handle swap and `#identity` frame — see module doc |
 | `get_recommended_did_credentials.rs` | `GET /xrpc/com.atproto.identity.getRecommendedDidCredentials` — the PLC-op fields this PDS recommends (ADR-0002) — see module doc |
 | `request_plc_operation_signature.rs` | `POST …identity.requestPlcOperationSignature` — mint the `signPlcOperation` email token (interop path); the shared `ensure_did_plc` guard is documented here |
 | `sign_plc_operation.rs` | `POST …identity.signPlcOperation` — two-factor PDS-signed repoint op, returned unsubmitted (interop, ADR-0002) — see module doc |
