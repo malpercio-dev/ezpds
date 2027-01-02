@@ -168,6 +168,147 @@ async fn list_records_pages_and_can_omit_values() {
     );
 }
 
+/// A repo holding one record at each `(collection, rkey)`, and a token for its owner.
+async fn setup_with_records(paths: &[(&str, &str)]) -> (CoreState, String) {
+    let state = setup().await;
+    let token = access_jwt(&state.jwt_secret, DID);
+    for (collection, rkey) in paths {
+        let response = crate::test_support::test_app(state.clone())
+            .oneshot(post(
+                "com.atproto.space.createRecord",
+                &token,
+                space_record_body(SPACE, DID, collection, rkey, rkey),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    (state, token)
+}
+
+/// `listRecords` with `query` appended: the status and the body.
+async fn list_records(
+    state: &CoreState,
+    token: &str,
+    query: &str,
+) -> (StatusCode, serde_json::Value) {
+    let response = crate::test_support::test_app(state.clone())
+        .oneshot(get(
+            &format!("com.atproto.space.listRecords?space={SPACE}&repo={DID}{query}"),
+            token,
+        ))
+        .await
+        .unwrap();
+    (response.status(), body_json(response).await)
+}
+
+fn listed_paths(page: &serde_json::Value) -> Vec<String> {
+    page["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| {
+            format!(
+                "{}/{}",
+                record["collection"].as_str().unwrap(),
+                record["rkey"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+/// A client that keys many things as `<prefix>.<suffix>` in one collection starts its scan from a
+/// record URI it built itself, ending `<prefix>/`: `/` sorts just after `.`, so the page opens at
+/// that prefix's highest key.
+#[tokio::test]
+async fn list_records_starts_from_a_client_built_record_uri() {
+    let (state, token) = setup_with_records(&[
+        (COLLECTION, "aaa.1"),
+        (COLLECTION, "bbb.1"),
+        (COLLECTION, "bbb.2"),
+        (COLLECTION, "ccc.1"),
+    ])
+    .await;
+
+    for cursor in [
+        format!("{SPACE}/{DID}/{COLLECTION}/bbb/"),
+        format!("{COLLECTION}/bbb/"),
+    ] {
+        let query = format!("&collection={COLLECTION}&cursor={cursor}");
+        let (status, page) = list_records(&state, &token, &query).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            listed_paths(&page),
+            ["bbb.2", "bbb.1", "aaa.1"].map(|rkey| format!("{COLLECTION}/{rkey}")),
+            "cursor {cursor}"
+        );
+    }
+}
+
+/// The issued cursor is the last record's URI, and following it covers every collection once in
+/// both directions.
+#[tokio::test]
+async fn list_records_pages_across_collections_by_record_uri() {
+    let (state, token) = setup_with_records(&[
+        ("org.example.alpha", "1"),
+        ("org.example.alpha", "2"),
+        ("org.example.beta", "1"),
+        ("org.example.beta", "2"),
+        ("org.example.gamma", "1"),
+    ])
+    .await;
+    let ascending = [
+        "org.example.alpha/1",
+        "org.example.alpha/2",
+        "org.example.beta/1",
+        "org.example.beta/2",
+        "org.example.gamma/1",
+    ];
+
+    for reverse in [false, true] {
+        let mut seen = Vec::new();
+        let mut cursor = String::new();
+        loop {
+            let query = format!("&limit=2&reverse={reverse}{cursor}");
+            let (status, page) = list_records(&state, &token, &query).await;
+            assert_eq!(status, StatusCode::OK);
+            seen.extend(listed_paths(&page));
+            let Some(next) = page["cursor"].as_str() else {
+                break;
+            };
+            assert_eq!(next, format!("{SPACE}/{DID}/{}", seen.last().unwrap()));
+            cursor = format!("&cursor={next}");
+        }
+        let mut expected = ascending.to_vec();
+        if !reverse {
+            expected.reverse();
+        }
+        assert_eq!(seen, expected, "reverse {reverse}");
+    }
+}
+
+/// A cursor that names no position in this repo is refused, never answered with an empty page
+/// that reads as "no records".
+#[tokio::test]
+async fn list_records_refuses_a_cursor_from_elsewhere() {
+    let (state, token) = setup_with_records(&[(COLLECTION, "aaa")]).await;
+
+    for cursor in [
+        "nonsense".to_string(),
+        "aaa/".to_string(),
+        format!("/{COLLECTION}/aaa"),
+        format!("{SPACE}/{DID}"),
+        format!("{SPACE}/{DID}/{COLLECTION}"),
+        format!("{SPACE}2/{DID}/{COLLECTION}/aaa"),
+        format!("{SPACE}/did:plc:someoneelseaaaaaaaaaaaa/{COLLECTION}/aaa"),
+        format!("at://{DID}/{COLLECTION}/aaa"),
+    ] {
+        let (status, body) = list_records(&state, &token, &format!("&cursor={cursor}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "cursor {cursor}");
+        assert_eq!(body["error"], "InvalidCursor", "cursor {cursor}");
+    }
+}
+
 /// `getLatestCommit` serves the repo's unsigned commit: `{ver, repo, space, rev, data}`, with
 /// `data` the digest of the records' set hash. An owner reading without `Accept-Signature` gets
 /// no MAC headers, and the response varies on that header either way.
