@@ -77,8 +77,11 @@ The brief is the root [PRODUCT.md](../../PRODUCT.md) + [DESIGN.md](../../DESIGN.
   - `src/lib/did-web.ts` — did:web identity-document composition + validation shared by the did:web onboarding screens; `didWebFromDomain` (hostname → `did:web`, path/port rejected), `composeDidWebDocument`/`serializeDidWebDocument`, `didWebDocumentUrl`, and the `self`/`custos` hosting split. The did:web peer of `handle.ts`
   - `src/lib/deadline.ts` — 72h PLC recovery-window math (`getDeadline`/`getUrgency`/`formatCountdown`)
   - `src/lib/change-copy.ts` — the alarm screen's sentences for an unrecognised change, from the core's `ChangeReview`; `firstUndone` picks the change whose 72 hours apply
+  - `src/lib/datetime.ts` — `formatTimestamp`, the app's one house style for an absolute timestamp (compact, locale-aware, to the minute; no seconds or year). Accepts an ISO string, a `Date`, or the server's zone-less SQLite UTC shape (`YYYY-MM-DD HH:MM:SS`, read as UTC not device-local). The shared helper every timestamp display goes through, so agent-activity, detection-time, and deadline surfaces never re-roll `toLocaleString`
   - `src/lib/identity-status.ts` — identity panel state derivation; panel-vs-badge `safe` and the load-bearing did:web `isVerified` short-circuit
   - `src/lib/did-doc-utils.ts` — DID-document accessors bridging PLC-directory format and W3C (`did`/`id`, `services` map vs `service` array, rotation-key shape); `extractPdsFromPlcDoc`/`extractHandle`/`truncateDid`/`didMethod`/`isDidWeb`/`isOldModelRecovery` and `normalizePlcDocToW3c`, which the DID-document screens render from
+  - `src/lib/url.ts` — `hostOf`, the host-for-display helper (`bsky.social`, not the full URL), falling back to the trimmed raw string so a broken value reads as itself. admin-companion keeps its own copy (`$lib/server-identity.ts`) by value, since the two apps are separate products with distinct bundle ids and Keychain namespaces
+  - `src/lib/share.ts` — `shareDidDocument`, the native iOS share sheet (via the `shareTextNative` IPC) with a clipboard fallback on host builds
   - `src/lib/protection.ts` — shared Defend derivations; ordering-vs-`activeStrip` rule, worst-state-wins summary
   - `src/lib/alarm-landing.ts` — pure launch/foreground alarm-landing decision (`decideAlarmLanding`, `alarmKey`)
   - `src/lib/identity-cards.ts` — `loadIdentityCard(s)` local facts; `degraded`-flag semantics
@@ -88,6 +91,7 @@ The brief is the root [PRODUCT.md](../../PRODUCT.md) + [DESIGN.md](../../DESIGN.
   - `src/lib/notification-registration.ts` — session-scoped newest-wins ledger of each identity's last push-registration outcome, rendered per identity in Settings; the `SESSION_LOCKED` entry names its own fix, and `unlockIdentity` re-fires the registration
   - `src/lib/consent-qr.ts` — pure `parseConsentQr`; ignores the QR's origin (the server re-verifies by `request_id`)
   - `src/lib/consent-route.ts` — which managed identity answers a consent request that arrived with no identity attached (Camera-app QR); unauthenticated-preview probe over the `request_id`, refuses to guess a `login_hint`-bound account rather than open the wrong one
+  - `src/lib/consent-cards.ts` — card-level scope reduction for the consent review (`allCards`/`grantedScopeFromCards`). The server builds the cards (the same ones its sign-in page shows); the wallet only decides which stay checked and turns that into the granted-scope string it signs. A token outside the request is never granted, whatever a card carries — the server enforces the same bound. The consent-surface peer of `agent-scopes.ts`
   - `src/lib/claim-errors.ts` — shared RATE_LIMITED / SERVER_ERROR message formatting
   - `src/lib/migration-errors.ts` — presentation-only migration-progress error detail (`describeBlobTransferDetail`/`describeBlobLoss`); pure string functions attributing a blob-transfer failure to the right side of the transfer, the tested-utility sibling of `claim-errors.ts`
 
