@@ -46,7 +46,7 @@ src/
 
 | File | Endpoint |
 |---|---|
-| `upload_blob.rs` | `POST /xrpc/com.atproto.repo.uploadBlob` — blob store + metadata insert, dual auth (access token or method-scoped service-auth JWT, the video-service path) — see module doc |
+| `upload_blob.rs` | `POST /xrpc/com.atproto.repo.uploadBlob` — blob store + metadata insert, dual auth (access token or method-scoped service-auth JWT, the video-service path); refuses with `507 InsufficientStorage` while the data volume is near full, keeping a reserve (`custos_core::data_volume`) for the database — see module doc |
 | `get_blob.rs` | `GET /xrpc/com.atproto.sync.getBlob` — ownership-scoped, re-hash-verified blob serving with immutable caching — see module doc |
 | `list_blobs.rs` | `GET /xrpc/com.atproto.sync.listBlobs` — paginated blob CIDs for a DID |
 | `list_missing_blobs.rs` | `GET /xrpc/com.atproto.repo.listMissingBlobs` — MST-referenced blobs diffed against uploads, paginated |
