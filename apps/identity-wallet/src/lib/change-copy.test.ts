@@ -1,9 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { describeChange, firstUndone } from './change-copy';
+import {
+  blocksUndo,
+  confirmable,
+  confirmCopy,
+  describeChange,
+  firstUndone,
+  sameSignerNote,
+} from './change-copy';
+import { getDeadline } from './deadline';
 import { formatTimestamp } from './datetime';
 import { scenarios, type ScenarioName } from './harness/scenarios';
 import { seedAlert, seedReview } from './harness/state';
-import type { ChangeReview, UnauthorizedChange } from './ipc';
+import type { ChangeReview, ConfirmedChange, UnauthorizedChange } from './ipc';
 
 const AT = '2026-12-30T14:14:00Z';
 const ON = `on ${formatTimestamp(AT)}`;
@@ -90,5 +98,92 @@ describe('firstUndone', () => {
   it('stops on operations that name each other', () => {
     const [a, b] = [change('a', 'b'), change('b', 'a')];
     expect(['a', 'b']).toContain(firstUndone(a, [a, b]).cid);
+  });
+});
+
+const HOUR = 3600_000;
+const START = Date.parse(AT);
+
+// The table in docs/design-plans/2026-12-30-confirm-own-identity-changes.md.
+describe('confirmable', () => {
+  const at = (review: Partial<ChangeReview> | undefined, hours: number) => {
+    const change = seedAlert('x', AT, review && seedReview(review));
+    return confirmable(change, [change], START + hours * HOUR);
+  };
+  const ready = { after: null, earlierOpen: false };
+
+  it('allows a handle change at any time', () => {
+    expect(at({ kind: 'handleOnly' }, 1)).toEqual(ready);
+    expect(at({ kind: 'handleOnly' }, 73)).toEqual(ready);
+  });
+
+  it('makes a host or key change wait until it can no longer be undone', () => {
+    expect(at({ kind: 'hostOrKeys' }, 71)).toEqual({ ...ready, after: getDeadline(AT) });
+    expect(at({ kind: 'hostOrKeys' }, 73)).toEqual(ready);
+  });
+
+  it('never allows a change that cost this device first place, or one the log doesn’t show', () => {
+    for (const hours of [1, 73]) {
+      expect(at({ kind: 'deviceKeyNotFirst' }, hours)).toBeNull();
+      expect(at(undefined, hours)).toBeNull();
+    }
+  });
+
+  it('goes oldest first', () => {
+    const open = ['a', 'b'].map((seed) => seedAlert(seed, AT, seedReview({ kind: 'handleOnly' })));
+    expect(confirmable(open[1], open, START)).toEqual({ after: null, earlierOpen: true });
+  });
+});
+
+describe('confirmCopy', () => {
+  const question = (review: Partial<ChangeReview>) =>
+    confirmCopy(seedAlert('x', AT, seedReview(review))).question;
+
+  it('asks about the change it is confirming', () => {
+    expect(question({ kind: 'handleOnly', handleChange })).toBe('Did you change your handle?');
+    expect(question({ diff: { ...diff, changedServices: [host] } })).toBe(
+      'Did you move to new.example?'
+    );
+    expect(question({ diff: { ...diff, addedKeys: ['did:key:a'] } })).toBe(
+      'Did you make this change?'
+    );
+  });
+});
+
+describe('a new change signed by the key of a confirmed one', () => {
+  const key = 'did:key:same';
+  const earlier: ConfirmedChange = {
+    ...seedAlert('earlier', AT),
+    signingKey: key,
+    acknowledgedAt: AT,
+  };
+  const later: UnauthorizedChange = {
+    ...seedAlert('later', new Date(START + 60 * HOUR).toISOString()),
+    signingKey: key,
+    operation: { prev: earlier.cid },
+  };
+  const note = (hours: number, change = later) =>
+    sameSignerNote(change, [change], [earlier], START + hours * HOUR);
+
+  it('says so, and which to undo first', () => {
+    // Both can still be undone.
+    expect(note(61)).toContain('one undo covers both');
+    expect(blocksUndo(earlier, [later], START + 61 * HOUR)).toBe(false);
+    // Only the later one: an undo that had to go back past the earlier one would be refused.
+    expect(note(80)).toContain('undo this change first');
+    expect(blocksUndo(earlier, [later], START + 80 * HOUR)).toBe(true);
+    // Neither.
+    expect(note(200)).toMatch(/take it back in Protection\.$/);
+    expect(blocksUndo(earlier, [later], START + 200 * HOUR)).toBe(false);
+  });
+
+  it('doesn’t promise one undo when an accepted change sits between them', () => {
+    expect(note(61, { ...later, operation: { prev: 'other' } })).toMatch(/in Protection\.$/);
+  });
+
+  it('says nothing for another key, or one Obsign couldn’t identify', () => {
+    expect(note(61, { ...later, signingKey: 'did:key:other' })).toBeNull();
+    const unknown = { ...earlier, signingKey: null };
+    expect(sameSignerNote({ ...later, signingKey: null }, [later], [unknown], START)).toBeNull();
   });
 });

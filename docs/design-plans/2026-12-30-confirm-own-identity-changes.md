@@ -1,7 +1,6 @@
 # "This was me": confirming a change Obsign didn't sign
 
-Status: draft for review, 2026-12-30. Design note for MM-638. No wallet code yet: the slices at the
-end become issues once this is agreed.
+Status: agreed 2026-12-30. Design note for MM-638. Slices 1 to 4 are built; slice 5 (prevention) is not.
 
 ## The problem
 
@@ -170,8 +169,8 @@ handle. Each kind needs its own sentence. Draft text, in the user register:
 *Built so far:* the alarm copy, old and new values, **Undo this change** and the device-key-not-first
 state (`change-copy.ts`, `AlertDetailScreen.svelte`). `review` gained `deviceKeyFirst`, because claiming
 the identity again puts this device first without ending the alarm, and the last row would then be false.
-That state doesn't link to removal: **Remove identity** starts by deleting the account on its host. The
-confirm and withdraw rows are still to come.
+That state doesn't link to removal: **Remove identity** starts by deleting the account on its host.
+The confirm step is `ConfirmChangeScreen.svelte`; for a host or key change the button is a hold.
 
 "Undo" replaces "Review & override" on this tier. The dismiss action stays "Not now" and stays
 in-memory: it is still not a confirmation.
@@ -184,6 +183,11 @@ deletes the confirmation. The alarm returns, with undo if the 72 hours are still
 If a new alarm was signed by the same key as a confirmed change, the alarm says so: "You confirmed an
 earlier change made with this key." A mistaken confirmation is most likely to matter then, and taking it
 back first lets one undo cover both.
+
+*Built as:* `sameSignerNote` and `blocksUndo` in `change-copy.ts`. That last sentence holds only while
+the confirmed change can still be undone. Once its 72 hours are over, taking it back first would put an
+expired alarm in the undo's path, and the undo of the newer change would be refused
+(`EarlierChangeExpired`). In that case both screens say to undo the newer change first.
 
 ## Does "an attack can't be dismissed once, forever" still hold?
 
@@ -225,7 +229,7 @@ works.
 | 1 | Fix: classify new entries before any flow advances the cached log (built) | ~250 lines |
 | 2 | Fix: undo works on a claimed identity, and stops at the right operation (built) | ~200 lines |
 | 3 | Core: change classification, confirmation record, confirm and withdraw commands (built) | ~400 lines |
-| 4 | Screens: per-change copy, confirm step, "Changes you confirmed", harness scenarios | ~450 lines |
+| 4 | Screens: per-change copy, confirm step, "Changes you confirmed", harness scenarios (built) | ~450 lines |
 | 5 | Prevention: the handle hint and the expected-change record | ~150 lines |
 
 1 and 2 are bugs worth fixing whatever happens to the rest, and 3 depends on both. In 4, the takeover

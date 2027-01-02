@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { OpDiff } from './claim';
+import type { SharedFailure } from './errors';
 import type { ChangeDetails } from './recovery';
 
 // ── PLC Monitoring ──────────────────────────────────────────────────────────
@@ -55,6 +56,41 @@ export interface IdentityStatus {
  */
 export const checkIdentityStatus = (): Promise<IdentityStatus[]> =>
   invoke('check_identity_status');
+
+// ── "This was me" ───────────────────────────────────────────────────────────
+
+/** A change the user confirmed. Matches ConfirmedChange in change_confirmation.rs. */
+export interface ConfirmedChange extends UnauthorizedChange {
+  /** ISO 8601 (UTC). */
+  acknowledgedAt: string;
+}
+
+/** Matches ConfirmError in change_confirmation.rs. Every `message` is diagnostic (ADR-0031). */
+export type ConfirmError =
+  | { code: 'CHANGE_NOT_OPEN' }
+  | { code: 'EARLIER_CHANGE_OPEN' }
+  | { code: 'NOT_CONFIRMABLE' }
+  | { code: 'UNDO_WINDOW_OPEN' }
+  | { code: 'LOG_UNREADABLE'; message: string }
+  | { code: 'SIGNING_FAILED'; message: string }
+  | SharedFailure;
+
+/**
+ * Record that the user made this change. Returns the alarms still open. The core applies the
+ * rules itself; the caller runs `authenticateBiometric` first.
+ */
+export const confirmIdentityChange = (
+  did: string,
+  operationCid: string
+): Promise<UnauthorizedChange[]> => invoke('confirm_identity_change', { did, operationCid });
+
+/** Take a confirmation back. The next check reports the change again. */
+export const withdrawIdentityChange = (did: string, operationCid: string): Promise<void> =>
+  invoke('withdraw_identity_change', { did, operationCid });
+
+/** The changes the user confirmed, oldest first: exactly the ones left out of the alarms. */
+export const listConfirmedChanges = (did: string): Promise<ConfirmedChange[]> =>
+  invoke('list_confirmed_changes', { did });
 
 // ── Monitor history ─────────────────────────────────────────────────────────
 

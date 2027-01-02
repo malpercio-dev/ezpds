@@ -4,12 +4,17 @@
   import {
     checkIdentityStatus,
     getMonitorHistory,
+    listConfirmedChanges,
+    withdrawIdentityChange,
+    type ConfirmedChange,
     type IdentityStatus,
     type MonitorHistory,
     type UnauthorizedChange,
   } from '$lib/ipc';
   import { loadIdentityCards, type IdentityCard } from '$lib/identity-cards';
-  import { truncateDid } from '$lib/did-doc-utils';
+  import { blocksUndo, describeChange } from '$lib/change-copy';
+  import { formatTimestamp } from '$lib/datetime';
+  import { isDidWeb, truncateDid } from '$lib/did-doc-utils';
   import { formatCountdown } from '$lib/deadline';
   import { panelLabel } from '$lib/identity-status';
   import {
@@ -22,6 +27,8 @@
     formatClockTime,
     type ProtectionRow,
   } from '$lib/protection';
+  import Button from '$lib/components/ui/Button.svelte';
+  import DiffRow from '$lib/components/ui/DiffRow.svelte';
   import ScreenHeader from '$lib/components/ui/ScreenHeader.svelte';
   import StatusPanel from '$lib/components/ui/StatusPanel.svelte';
   import SkeletonCard from '$lib/components/ui/SkeletonCard.svelte';
@@ -75,6 +82,12 @@
   /** False until a sweep result has been absorbed, so "not yet" never reads as "failed". */
   let sweepAnswered = $state(false);
   let history = $state<MonitorHistory | null>(null);
+  let confirmed = $state<{ did: string; change: ConfirmedChange }[]>([]);
+  /** Some identity's confirmed changes couldn't be read, so the list may be missing some. */
+  let confirmedIncomplete = $state(false);
+  /** CID of the confirmation being taken back. */
+  let withdrawing = $state<string | null>(null);
+  let withdrawFailed = $state(false);
   let loading = $state(true);
   let checking = $state(false);
   let now = $state(Date.now());
@@ -162,6 +175,35 @@
     }
   }
 
+  async function refreshConfirmed() {
+    const dids = cards.map((c) => c.did).filter((did) => !isDidWeb(did));
+    const reads = await Promise.allSettled(dids.map(listConfirmedChanges));
+    confirmed = reads.flatMap((read, i) =>
+      read.status === 'fulfilled' ? read.value.map((change) => ({ did: dids[i], change })) : []
+    );
+    confirmedIncomplete = reads.some((read) => read.status === 'rejected');
+  }
+
+  /** "This wasn't me": the alarm is open again, so go to it. */
+  async function withdraw(did: string, change: ConfirmedChange) {
+    withdrawing = change.cid;
+    withdrawFailed = false;
+    try {
+      await withdrawIdentityChange(did, change.cid);
+      await checkNow();
+      if (destroyed) return;
+      const open = alertData.get(did);
+      if (open?.some((c) => c.cid === change.cid)) onalert(did, open);
+      // Offline, the check reports no changes at all, so open the alarm with this one.
+      else if (!sweptOk.has(did)) onalert(did, [change]);
+    } catch (e) {
+      console.error('Taking back a confirmed change failed:', e);
+      withdrawFailed = true;
+    } finally {
+      withdrawing = null;
+    }
+  }
+
   /** Run a sweep now. The result lands in the log below, which is the point of the button. */
   async function checkNow() {
     checking = true;
@@ -173,7 +215,7 @@
       // that would say the same thing twice.
       console.warn('Status check failed:', e);
     } finally {
-      await refreshHistory();
+      await Promise.all([refreshHistory(), refreshConfirmed()]);
       now = Date.now();
       checking = false;
     }
@@ -195,6 +237,7 @@
       if (!Array.isArray(event.payload)) return;
       absorb(event.payload);
       void refreshHistory();
+      void refreshConfirmed();
     });
     if (destroyed) {
       off();
@@ -299,6 +342,49 @@
             </button>
           {/each}
         </div>
+      </section>
+    {/if}
+
+    {#if confirmed.length > 0 || confirmedIncomplete}
+      <section class="zone u-stack-sm">
+        <h2 class="zone-label">Changes you confirmed</h2>
+        <p class="zone-note u-fine">
+          Obsign doesn’t warn you about these. If one wasn’t you, say so and its alarm comes back.
+        </p>
+        {#each confirmed as { did, change } (`${did} ${change.cid}`)}
+          {@const copy = describeChange(change)}
+          {@const handle = cardFor(did)?.handle}
+          <div class="u-card">
+            <span class="row-s">{handle ? '@' + handle : truncateDid(did)}</span>
+            <span class="u-title-strong">{copy.title}</span>
+            <p class="confirmed-what">{copy.happened}</p>
+            {#each copy.rows as row}
+              <DiffRow {...row} />
+            {/each}
+            <span class="row-s">You confirmed it on {formatTimestamp(change.acknowledgedAt)}</span>
+            {#if blocksUndo(change, alertData.get(did) ?? [], now)}
+              <p class="u-caution">
+                There’s a newer change you can still undo. Undo that one first: taking this one back
+                now would block it.
+              </p>
+            {/if}
+            <Button
+              variant="secondary"
+              disabled={withdrawing !== null}
+              onclick={() => withdraw(did, change)}
+            >
+              {withdrawing === change.cid ? 'Bringing the alarm back…' : 'This wasn’t me'}
+            </Button>
+          </div>
+        {/each}
+        {#if withdrawFailed}
+          <p class="u-error-text" role="alert">Couldn’t take that back. Please try again.</p>
+        {/if}
+        {#if confirmedIncomplete}
+          <p class="u-error-text">
+            Couldn’t read every change you confirmed, so some may be missing here.
+          </p>
+        {/if}
       </section>
     {/if}
 
@@ -493,6 +579,13 @@
   }
   .row--expired .row-state {
     color: var(--color-expired);
+  }
+
+  .confirmed-what {
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--color-ink);
+    line-height: 1.4;
   }
 
   /* The log is a receipt, so it reads as records rather than as destinations: no chevrons,

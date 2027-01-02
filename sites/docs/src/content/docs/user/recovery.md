@@ -46,6 +46,9 @@ that power:
 3. If it wasn't you, tap **Undo this change**. You see what goes back, then your
    device key signs the undo.
 
+If you made the change yourself, see
+[When the change was yours](#when-the-change-was-yours).
+
 If the alert says **This device no longer controls your identity**, the change put
 another key above yours. Undo it if there's still time. After that, **Claim this
 identity again** works as long as you can still sign in to your account host.
@@ -54,6 +57,26 @@ identity again** works as long as you can still sign in to your account host.
   <img src="/screenshots/wallet/alert-detail.png" alt="Obsign alert detail screen showing the contested change and a time-remaining countdown for the recovery window" width="280" />
   <figcaption>The alert detail: what changed, and the time remaining in the 72-hour window, shown as a duration rather than a color.</figcaption>
 </figure>
+
+## When the change was yours
+
+Obsign also warns you about a change you made somewhere else, such as a new
+handle set in the Bluesky app. To stop the warning, tap **This was me**, check
+the old and new values, and confirm with Face ID.
+
+- **A handle change** can be confirmed right away.
+- **A change to your account host or keys** can be confirmed once its 72 hours
+  are over. Until then the alert keeps coming back and says when you can. This
+  stops someone talking you into dismissing it while you can still undo it.
+- **A change that put another key above yours**, or one Obsign can't read, can't
+  be confirmed.
+
+Confirming covers that one change. Obsign still warns you about the next one.
+**Not now** only closes the alert until you next open the app.
+
+If you confirmed something by mistake, open **Protection** and find it under
+**Changes you confirmed**. Tap **This wasn't me** and the alert comes back, with
+the undo if its 72 hours are still running.
 
 :::tip
 An undo is signed by the device key already on your phone — no share to

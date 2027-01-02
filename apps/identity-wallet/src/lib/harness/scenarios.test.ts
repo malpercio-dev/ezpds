@@ -55,6 +55,44 @@ describe('wallet harness scenarios', () => {
     }
   });
 
+  // One preset per row of the table in 2026-12-30-confirm-own-identity-changes.md, each side of
+  // the 72 hours. `null` is a confirmation the core accepts.
+  it.each<[ScenarioName, string | null]>([
+    ['alert-active', null],
+    ['alert-expired', null],
+    ['alert-host', 'UNDO_WINDOW_OPEN'],
+    ['alert-host-expired', null],
+    ['alert-keys', 'UNDO_WINDOW_OPEN'],
+    ['alert-device-key-outranked', 'NOT_CONFIRMABLE'],
+    ['alert-unreadable', 'NOT_CONFIRMABLE'],
+  ])('confirming %s answers %s', (name, code) => {
+    const state = scenarios[name]();
+    const { did, alerts } = state.identities[0];
+    const confirm = () =>
+      buildRegistry(state).confirm_identity_change({ did, operationCid: alerts[0].cid });
+    if (code === null) expect(confirm()).toEqual([]);
+    else expect(confirm).toThrow(expect.objectContaining({ code }));
+    expect(state.identities[0].alerts).toHaveLength(code === null ? 0 : 1);
+  });
+
+  it('confirms oldest first, and taking one back brings its alarm back in order', () => {
+    const state = scenarios['alert-two-changes']();
+    const registry = buildRegistry(state);
+    const identity = state.identities[0];
+    const { did } = identity;
+    const [first, second] = identity.alerts;
+
+    expect(() => registry.confirm_identity_change({ did, operationCid: second.cid })).toThrow(
+      expect.objectContaining({ code: 'EARLIER_CHANGE_OPEN' })
+    );
+    expect(registry.confirm_identity_change({ did, operationCid: first.cid })).toEqual([second]);
+    expect(registry.list_confirmed_changes({ did })).toMatchObject([{ cid: first.cid }]);
+
+    registry.withdraw_identity_change({ did, operationCid: first.cid });
+    expect(identity.alerts).toEqual([first, second]);
+    expect(registry.list_confirmed_changes({ did })).toEqual([]);
+  });
+
   it('migration-in-flight parks a prepared migration', () => {
     const state = scenarios['migration-in-flight']();
     expect(state.migration).not.toBeNull();

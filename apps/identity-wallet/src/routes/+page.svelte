@@ -27,7 +27,8 @@
     did_document | advanced_tools → { self_held_kit_review | rotate_repo_key |
     endpoint_repair | remove_identity } } | app_passwords | my_agents →
     { agent_approval | enable_agent_accounts } |
-    oauth_consent_approval | alert_detail → recovery_override } }, plus home → settings;
+    oauth_consent_approval | alert_detail → { recovery_override |
+    confirm_change } } }, plus home → settings;
     `protection` itself reaches identity_detail and alert_detail. Each re-homed screen's
     `onback` returns to the door it hangs off; the two multi-entry surfaces record their
     origin in `alertReturnStep` / `identityReturnStep` (see their declarations).
@@ -94,6 +95,7 @@
   import AppPasswordsScreen from '$lib/components/home/AppPasswordsScreen.svelte';
   import MediaBackupScreen from '$lib/components/home/MediaBackupScreen.svelte';
   import AlertDetailScreen from '$lib/components/home/AlertDetailScreen.svelte';
+  import ConfirmChangeScreen from '$lib/components/home/ConfirmChangeScreen.svelte';
   import RecoveryOverrideScreen from '$lib/components/home/RecoveryOverrideScreen.svelte';
   import MyAgentsScreen from '$lib/components/home/MyAgentsScreen.svelte';
   import EnableAgentAccountsScreen from '$lib/components/home/EnableAgentAccountsScreen.svelte';
@@ -103,7 +105,7 @@
   import RemoveIdentityScreen from '$lib/components/home/RemoveIdentityScreen.svelte';
   import PasswordUnlockDialog from '$lib/components/home/PasswordUnlockDialog.svelte';
   import { createAccount, confirmShareBackup, confirmRekey, confirmSelfHeldKit, selfHeldKitInProgress, getPdsCapabilities, hasPdsCapability, confirmRecoveryBackup, getPendingRecoveryEpilogue, registerCreatedIdentity, importDidWebIdentity, listIdentities, listPendingRemovals, getStoredDidDoc, checkIdentityStatus, getBlobBackupStatus, runBlobBackup, getRepoBackupStatus, runRepoBackup, registerForNotifications, previewOAuthConsentByRequestId, takePendingNotificationRoute, NOTIFICATION_ROUTE_EVENT, isCodedError, type CreateAccountError, type PdsCapabilities, type IdentityInfo, type VerifiedClaimOp, type ClaimResult, type RekeyResult, type SelfHeldKitResult, type UnauthorizedChange, type IdentityStatus, type CollectedShare, type PendingNotificationRoute } from '$lib/ipc';
-  import { decideAlarmLanding } from '$lib/alarm-landing';
+  import { alarmKey, decideAlarmLanding } from '$lib/alarm-landing';
   import { authenticateBiometric } from '$lib/biometric';
   import {
     recordRegistrationFailure,
@@ -174,6 +176,7 @@
     | 'media_backup'
     | 'remove_identity'
     | 'alert_detail'
+    | 'confirm_change'
     | 'enable_agent_accounts'
     | 'recovery_override'
     | 'my_agents'
@@ -258,6 +261,7 @@
 
   let selectedAlertDid = $state<string | null>(null);
   let selectedAlertChanges = $state<UnauthorizedChange[]>([]);
+  let changeToConfirm = $state<UnauthorizedChange | null>(null);
   /**
    * Where `alert_detail` returns to. The alarm is reachable from two places — the home
    * list's per-card strip and the identity screen's critical status panel — and a fixed
@@ -392,6 +396,20 @@
       goTo('protection');
     }
     alarmTakeover = true;
+  }
+
+  /**
+   * A change was confirmed. What is still open is shown next, so it counts as shown: `alarmKey`
+   * covers the whole set, and the smaller set would otherwise re-take the app as a new alarm.
+   */
+  function changeConfirmed(did: string, remaining: UnauthorizedChange[]) {
+    if (remaining.length === 0) {
+      goTo(alertReturnStep);
+      return;
+    }
+    shownAlarms.add(alarmKey({ did, checkFailed: false, unauthorizedChanges: remaining }));
+    selectedAlertChanges = remaining;
+    goTo('alert_detail');
   }
 
   /** Run a foreground/launch monitor check and hand its answer to the landing decision. */
@@ -1578,6 +1596,19 @@
         selectedRecoveryCreatedAt = createdAt;
         goTo('recovery_override');
       }}
+      onconfirm={(change) => {
+        changeToConfirm = change;
+        goTo('confirm_change');
+      }}
+    />
+
+  {:else if step === 'confirm_change' && selectedAlertDid && changeToConfirm}
+    {@const did = selectedAlertDid}
+    <ConfirmChangeScreen
+      {did}
+      change={changeToConfirm}
+      onback={() => goTo('alert_detail')}
+      onconfirmed={(remaining) => changeConfirmed(did, remaining)}
     />
 
   {:else if step === 'recovery_override'}
