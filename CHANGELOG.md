@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Changes are collected in `changelog.d/` during development and inserted here when
 `just set-version` prepares a release. There is intentionally no `Unreleased` section.
 
+## [0.23.0] - 2027-01-02
+
+### Added
+
+- Operators can take down and restore a single blob by account DID and CID through `com.atproto.admin.updateSubjectStatus`; the public and space `getBlob` routes answer "blob not found" while it is down.
+
+- Obsign's core can now record that you made an identity change it didn't sign, which ends the alarm for that one change. The screens for this come in a later release.
+
+
+### Changed
+
+- The operator console can take down and restore a single image or video: look up the account on the Moderation screen, then enter the blob's CID. Its audit log also filters by blob and space takedowns and restores.
+
+- The server no longer recommends a rotation key to `did:web` accounts: `com.atproto.identity.getRecommendedDidCredentials` leaves out `rotationKeys` for them, because a `did:web` document has no such field. Responses for `did:plc` accounts are unchanged.
+
+- Obsign's identity alarm now says what changed (your handle, your account's host or your keys), shows the old and new values, and tells you when this device no longer controls the identity. Its button is now "Undo this change".
+
+
+### Fixed
+
+- `com.atproto.repo.listRecords` returns the newest records first, and `reverse=true` the oldest first, as Bluesky's PDS does. Public knotless repositories no longer read as empty.
+
+- `com.atproto.space.listRecords` takes and returns a record URI as its `cursor`, as the reference PDS does. A cursor built that way used to return an empty page, so private repositories on apps such as Knotless looked empty after a push. Cursors in the old `collection/rkey` form still work, and a malformed cursor, or one from another space or repo, is now refused with `InvalidCursor`.
+
+- Repository downloads (`com.atproto.sync.getRepo`) no longer get cut off or return a 500 when the account writes to its repo during the download.
+
+- Obsign no longer misses an identity change you didn't approve when it lands just before something you do in the app, and an unfinished claim no longer flags the account's whole history.
+
+- Obsign can now undo a change you didn't approve on an identity you recently claimed. The review screen also shows a handle, signing key or key order being restored, and says why when a change can't be undone.
+
+
 ## [0.22.1] - 2026-12-29
 
 ### Changed
