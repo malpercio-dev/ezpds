@@ -2,8 +2,9 @@
  * What the alarm screen says about a change this device didn't sign. Every sentence comes from the
  * before/after the core worked out (`ChangeReview`), so it claims only what the log shows.
  */
-import type { UnauthorizedChange } from './ipc';
+import type { ConfirmedChange, UnauthorizedChange } from './ipc';
 import { formatTimestamp } from './datetime';
+import { getDeadline, getUrgency } from './deadline';
 
 export interface ChangeRow {
   variant: 'remove' | 'restore' | 'modify';
@@ -124,4 +125,87 @@ export function firstUndone(
     first = before;
   }
   return first;
+}
+
+/** When an open change may be confirmed. Null means never. */
+export interface Confirmable {
+  /** Set while the change can still be undone: confirming has to wait until then. */
+  after: Date | null;
+  /** Changes are confirmed oldest first, and an earlier one is still open. */
+  earlierOpen: boolean;
+}
+
+/** What the core will accept (`confirm_identity_change`), worked out so the screen can say it. */
+export function confirmable(
+  change: UnauthorizedChange,
+  open: UnauthorizedChange[],
+  now: number
+): Confirmable | null {
+  const kind = change.review?.kind;
+  if (kind !== 'handleOnly' && kind !== 'hostOrKeys') return null;
+  return {
+    after: kind === 'hostOrKeys' && canUndo(change, now) ? getDeadline(change.createdAt) : null,
+    earlierOpen: open[0]?.cid !== change.cid,
+  };
+}
+
+const canUndo = (change: UnauthorizedChange, now: number) =>
+  getUrgency(getDeadline(change.createdAt), now) !== 'expired';
+
+/** The confirm screen's question, and what confirming means. */
+export function confirmCopy(change: UnauthorizedChange): { question: string; meaning: string } {
+  if (change.review?.kind === 'handleOnly') {
+    return {
+      question: 'Did you change your handle?',
+      meaning:
+        'Obsign will stop warning you about this change. It will still warn you about any other. You can change your handle again at any time.',
+    };
+  }
+  const host = change.review?.diff.changedServices.find((s) => s.id === 'atproto_pds');
+  return {
+    question: host?.newEndpoint
+      ? `Did you move to ${bareHost(host.newEndpoint)}?`
+      : host
+        ? 'Did you remove your account’s host?'
+        : 'Did you make this change?',
+    meaning:
+      'The time to undo this has passed. If you confirm, Obsign will stop warning you about it. If this wasn’t you, don’t confirm.',
+  };
+}
+
+/**
+ * Whether taking `confirmed` back now would block an undo that still works. Its alarm would be
+ * open again, so the undo would have to go back past it, and its own 72 hours are over.
+ */
+export function blocksUndo(
+  confirmed: UnauthorizedChange,
+  open: UnauthorizedChange[],
+  now: number
+): boolean {
+  return (
+    !canUndo(confirmed, now) &&
+    open.some((c) => canUndo(c, now) && firstUndone(c, [...open, confirmed]).cid === confirmed.cid)
+  );
+}
+
+/** The note on a change signed by the same key as one the user confirmed. Null if there is none. */
+export function sameSignerNote(
+  change: UnauthorizedChange,
+  open: UnauthorizedChange[],
+  confirmed: ConfirmedChange[],
+  now: number
+): string | null {
+  const earlier = confirmed
+    .filter((c) => c.signingKey !== null && c.signingKey === change.signingKey)
+    .at(-1);
+  if (!earlier) return null;
+  const note = 'You confirmed an earlier change made with this key. If that one wasn’t you either, ';
+  if (blocksUndo(earlier, open, now)) {
+    return `${note}undo this change first, then take that one back in Protection.`;
+  }
+  const oneUndo =
+    canUndo(earlier, now) && firstUndone(change, [...open, earlier]).cid === earlier.cid;
+  return oneUndo
+    ? `${note}take it back in Protection first. Then one undo covers both.`
+    : `${note}take it back in Protection.`;
 }

@@ -74,7 +74,10 @@ import type {
   SelfHeldKitPreview,
   SelfHeldKitResult,
   ValueChange,
+  UnauthorizedChange,
+  ConfirmedChange,
 } from '$lib/ipc';
+import { confirmable } from '$lib/change-copy';
 import {
   DEFAULT_PDS_URL,
   RECOVERY_SET_ID,
@@ -172,6 +175,9 @@ export type CommandName =
   // monitor.ts
   | 'check_identity_status'
   | 'get_monitor_history'
+  | 'confirm_identity_change'
+  | 'withdraw_identity_change'
+  | 'list_confirmed_changes'
   // recovery.ts
   | 'build_recovery_override_cmd'
   | 'submit_recovery_override_cmd'
@@ -682,6 +688,34 @@ export function buildRegistry(state: WalletState): Registry {
         intervalSecs: FAKE_MONITOR_INTERVAL_SECS,
       };
     },
+
+    // ── "This was me" ────────────────────────────────────────────────────────
+    confirm_identity_change: (args): UnauthorizedChange[] => {
+      const identity = findIdentity(state, didArg(args));
+      const change = identity?.alerts.find((c) => c.cid === args.operationCid);
+      if (!identity || !change) throw { code: 'CHANGE_NOT_OPEN' };
+      const allowed = confirmable(change, identity.alerts, Date.now());
+      if (identity.alerts[0] !== change) throw { code: 'EARLIER_CHANGE_OPEN' };
+      if (!allowed) throw { code: 'NOT_CONFIRMABLE' };
+      if (allowed.after) throw { code: 'UNDO_WINDOW_OPEN' };
+      identity.alerts = identity.alerts.slice(1);
+      identity.confirmedChanges.push({ ...change, acknowledgedAt: new Date().toISOString() });
+      return identity.alerts;
+    },
+    withdraw_identity_change: (args): null => {
+      const identity = findIdentity(state, didArg(args));
+      const change = identity?.confirmedChanges.find((c) => c.cid === args.operationCid);
+      if (identity && change) {
+        identity.confirmedChanges = identity.confirmedChanges.filter((c) => c !== change);
+        const { acknowledgedAt: _, ...alert } = change;
+        identity.alerts = [...identity.alerts, alert].sort((a, b) =>
+          a.createdAt.localeCompare(b.createdAt)
+        );
+      }
+      return null;
+    },
+    list_confirmed_changes: (args): ConfirmedChange[] =>
+      findIdentity(state, didArg(args))?.confirmedChanges ?? [],
 
     // ── recovery override ────────────────────────────────────────────────────
     build_recovery_override_cmd: (args): SignedRecoveryOp => {

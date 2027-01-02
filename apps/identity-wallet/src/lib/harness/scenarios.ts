@@ -38,6 +38,9 @@ export type ScenarioName =
   | 'alert-expired'
   | 'alert-multi'
   | 'alert-host'
+  | 'alert-host-expired'
+  | 'alert-confirmed-signer'
+  | 'change-confirmed'
   | 'alert-keys'
   | 'alert-device-key-outranked'
   | 'alert-unreadable'
@@ -248,6 +251,9 @@ export const scenarios: Record<ScenarioName, () => WalletState> = {
   // handle changes.
   'alert-host': () => alertScenario(2, hostReview),
 
+  // Past the 72 hours, so a host change can be confirmed: the only preset with the hold.
+  'alert-host-expired': () => alertScenario(73, hostReview),
+
   'alert-keys': () =>
     alertScenario(2, (i) => seedReview({ diff: { ...noDiff, addedKeys: [otherKey(i)] } })),
 
@@ -273,6 +279,24 @@ export const scenarios: Record<ScenarioName, () => WalletState> = {
     const second = seedAlert(`${identity.did}:second`, isoHoursAgo(2), hostReview());
     second.operation = { type: 'plc_operation', prev: first.cid };
     identity.alerts = [first, second];
+    return state;
+  },
+
+  // No alarm, and one change under Protection's "Changes you confirmed" to take back.
+  'change-confirmed': () => confirmedScenario(),
+
+  // A new alarm signed by the same key as the confirmed change it builds on.
+  'alert-confirmed-signer': () => {
+    const state = confirmedScenario();
+    const identity = state.identities[0];
+    const earlier = identity.confirmedChanges[0];
+    identity.alerts = [
+      {
+        ...seedAlert(`${identity.did}:second`, isoHoursAgo(2), hostReview()),
+        signingKey: earlier.signingKey,
+        operation: { type: 'plc_operation', prev: earlier.cid },
+      },
+    ];
     return state;
   },
 
@@ -707,6 +731,15 @@ function alertScenario(
   const identity = seedIdentity({ handle: 'alice.harness.pds.local' });
   identity.alerts = [seedAlert(identity.did, isoHoursAgo(hoursAgo), review(identity))];
   upsertIdentity(state, identity);
+  return state;
+}
+
+/** One identity whose only unrecognised change, a handle change a day old, was confirmed. */
+function confirmedScenario(): WalletState {
+  const state = alertScenario(24);
+  const identity = state.identities[0];
+  identity.confirmedChanges = [{ ...identity.alerts[0], acknowledgedAt: isoHoursAgo(23) }];
+  identity.alerts = [];
   return state;
 }
 

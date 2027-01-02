@@ -14,10 +14,10 @@
   import UrgencyBadge from '$lib/components/ui/UrgencyBadge.svelte';
   import DiffRow from '$lib/components/ui/DiffRow.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import HoldButton from '$lib/components/ui/HoldButton.svelte';
   import Spinner from '$lib/components/ui/Spinner.svelte';
   import ChevronLeftIcon from '$lib/components/ui/ChevronLeftIcon.svelte';
   import { useCountdown } from '$lib/components/ui/use-countdown.svelte';
-  import { useHoldGesture } from '$lib/components/ui/use-hold-gesture.svelte';
 
   let {
     did,
@@ -108,28 +108,6 @@
       !signedOp.keyOrderChanged
   );
 
-  // Hold-to-override: a deliberate, irreversible confirmation gesture.
-  const HOLD_MS = 1500;
-  const hold = useHoldGesture({
-    durationMs: HOLD_MS,
-    oncomplete: confirmOverride,
-    canStart: () => !(submitting || isExpired || !signedOp),
-  });
-  let holdFill = $derived(hold.state.progress); // 0..1
-
-  function holdStart() {
-    hold.start();
-  }
-  function holdEnd() {
-    hold.end();
-  }
-  const holdKeydown = hold.keydown;
-  const holdKeyup = hold.keyup;
-  function confirmOverride() {
-    hold.state.progress = 1;
-    handleSubmit();
-  }
-
   onMount(async () => {
     loading = true;
     error = null;
@@ -161,7 +139,6 @@
       error = describeRecoveryError(raw, 'submit');
       errorDetail = detailFor(raw);
       submitting = false;
-      hold.state.progress = 0; // reset so the user can retry the hold
     }
   }
 </script>
@@ -251,22 +228,12 @@
 
   <div class="actions">
     {#if !loading && signedOp}
-      <button
-        class="hold"
+      <HoldButton
+        label={submitting ? 'Submitting…' : isExpired ? 'Recovery window expired' : 'Hold to undo'}
+        ariaLabel="Press and hold to undo"
         disabled={submitting || isExpired}
-        onpointerdown={holdStart}
-        onpointerup={holdEnd}
-        onpointerleave={holdEnd}
-        onpointercancel={holdEnd}
-        onkeydown={holdKeydown}
-        onkeyup={holdKeyup}
-        aria-label="Press and hold to undo"
-      >
-        <span class="hold-fill" style="transform: scaleX({holdFill})"></span>
-        <span class="hold-label">
-          {#if submitting}Submitting…{:else if isExpired}Recovery window expired{:else}Hold to undo{/if}
-        </span>
-      </button>
+        oncomplete={handleSubmit}
+      />
       {#if !isExpired && !submitting}
         <p class="hint">Press and hold. This can’t be taken back.</p>
       {/if}
@@ -390,46 +357,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-sm);
-  }
-  .hold {
-    position: relative;
-    width: 100%;
-    height: var(--size-button-lg);
-    border-radius: var(--radius-md);
-    border: none;
-    cursor: pointer;
-    overflow: hidden;
-    background: var(--color-critical-solid);
-    touch-action: none;
-    -webkit-user-select: none;
-    user-select: none;
-  }
-  .hold:disabled {
-    background: var(--color-surface-sunk);
-    cursor: not-allowed;
-  }
-  .hold-fill {
-    position: absolute;
-    inset: 0;
-    background: var(--color-critical-solid-deep);
-    transform: scaleX(0);
-    transform-origin: left;
-    transition: transform 0.1s linear;
-  }
-  .hold-label {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    height: 100%;
-    color: var(--color-on-color);
-    font-family: var(--font-sans);
-    font-size: var(--text-body);
-    font-weight: var(--weight-semibold);
-  }
-  .hold:disabled .hold-label {
-    color: var(--color-muted);
   }
   .hint {
     text-align: center;

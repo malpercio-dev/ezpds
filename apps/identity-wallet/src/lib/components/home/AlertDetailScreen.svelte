@@ -1,7 +1,14 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { getUrgency, getDeadline } from '$lib/deadline';
-  import type { UnauthorizedChange } from '$lib/ipc';
-  import { describeChange, firstUndone } from '$lib/change-copy';
+  import { listConfirmedChanges, type ConfirmedChange, type UnauthorizedChange } from '$lib/ipc';
+  import {
+    confirmable,
+    describeChange,
+    firstUndone,
+    sameSignerNote,
+    type Confirmable,
+  } from '$lib/change-copy';
   import { truncateDid } from '$lib/did-doc-utils';
   import { formatTimestamp } from '$lib/datetime';
   import UrgencyBadge from '$lib/components/ui/UrgencyBadge.svelte';
@@ -15,6 +22,7 @@
     changes,
     onback,
     onundo,
+    onconfirm,
     onclaim,
     backLabel = 'Back',
   }: {
@@ -24,6 +32,8 @@
     onback: () => void;
     /** `createdAt` is the time the 72 hours count from, which may be an earlier change's. */
     onundo: (cid: string, createdAt: string) => void;
+    /** "This was me": opens the confirm step, which is where anything is signed. */
+    onconfirm: (change: UnauthorizedChange) => void;
     /** Claim the identity again; offered once this device's key no longer comes first. */
     onclaim: () => void;
     /**
@@ -36,6 +46,24 @@
   } = $props();
 
   const countdown = useCountdown(60_000);
+
+  function whenConfirmable({ after, earlierOpen }: Confirmable): string {
+    const waits = [
+      ...(after ? [`after ${formatTimestamp(after)}`] : []),
+      ...(earlierOpen ? ['once the earlier change is confirmed or undone'] : []),
+    ];
+    return waits.join(', ');
+  }
+
+  let confirmed = $state<ConfirmedChange[]>([]);
+  onMount(async () => {
+    try {
+      confirmed = await listConfirmedChanges(did);
+    } catch (e) {
+      // Only the same-key note depends on this.
+      console.warn('Confirmed changes read failed:', e);
+    }
+  });
 
   let cards = $derived(
     changes.map((change) => {
@@ -81,6 +109,8 @@
   <div class="cards">
     {#each cards as { change, copy, createdAt, deadline } (change.cid)}
       {@const urgency = getUrgency(deadline, countdown.now)}
+      {@const confirm = confirmable(change, changes, countdown.now)}
+      {@const signerNote = sameSignerNote(change, changes, confirmed, countdown.now)}
       <div class="card">
         <UrgencyBadge {urgency} {deadline} now={countdown.now} />
 
@@ -106,6 +136,7 @@
               : 'A key Obsign couldn’t identify'}
           </span>
         </div>
+        {#if signerNote}<p class="u-caution">{signerNote}</p>{/if}
         {#if change.signingKey}
           <details>
             <summary>Advanced</summary>
@@ -116,6 +147,13 @@
         <Button disabled={urgency === 'expired'} onclick={() => onundo(change.cid, createdAt)}>
           {urgency === 'expired' ? 'Recovery window closed' : 'Undo this change'}
         </Button>
+        {#if confirm && !confirm.after && !confirm.earlierOpen}
+          <Button variant="secondary" onclick={() => onconfirm(change)}>This was me</Button>
+        {:else if confirm}
+          <p class="u-fine">
+            If you made this change yourself, you can confirm it here {whenConfirmable(confirm)}.
+          </p>
+        {/if}
       </div>
     {/each}
   </div>

@@ -11,7 +11,7 @@
  * and bound agents), plus the transient state the multi-step create / claim /
  * migration flows thread across commands.
  */
-import type { ChangeReview, SweepRecord, UnauthorizedChange } from '$lib/ipc';
+import type { ChangeReview, ConfirmedChange, SweepRecord, UnauthorizedChange } from '$lib/ipc';
 import type {
   AgentSummary,
   AgentAuditEvent,
@@ -158,6 +158,8 @@ export interface FakeIdentity {
   rotationKeys: string[];
   /** PLC-monitor alerts surfaced on the home screen. */
   alerts: UnauthorizedChange[];
+  /** Alerts the user said were theirs, left out of `alerts`. */
+  confirmedChanges: ConfirmedChange[];
   /** Agents bound to this identity ("My agents"). */
   agents: FakeAgent[];
   /** App passwords minted for this identity (metadata only, like the real list route). */
@@ -576,6 +578,7 @@ export function seedIdentity(
     deviceKeyId,
     rotationKeys,
     alerts: [],
+    confirmedChanges: [],
     agents: [],
     appPasswords: [],
     blobBackup: seedBlobBackup(did),

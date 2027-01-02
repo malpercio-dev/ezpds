@@ -33,6 +33,7 @@ Source: `apps/identity-wallet/src/lib/ipc/`
 | `complete_did_web_ceremony` | App command |
 | `complete_kem_key_publish_cmd` | App command |
 | `confirm_agent_claim` | App command |
+| `confirm_identity_change` | App command |
 | `confirm_identity_removal` | App command |
 | `confirm_oauth_consent` | App command |
 | `confirm_recovery_backup` | App command |
@@ -71,6 +72,7 @@ Source: `apps/identity-wallet/src/lib/ipc/`
 | `list_agents` | App command |
 | `list_app_passwords` | App command |
 | `list_children` | App command |
+| `list_confirmed_changes` | App command |
 | `list_identities` | App command |
 | `list_pending_removals` | App command |
 | `mint_child_from_claim` | App command |
@@ -129,6 +131,7 @@ Source: `apps/identity-wallet/src/lib/ipc/`
 | `verify_import` | App command |
 | `verify_recovery_shares` | App command |
 | `widen_agent_scopes` | App command |
+| `withdraw_identity_change` | App command |
 
 ## Brass Console
 
