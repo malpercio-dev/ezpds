@@ -1569,7 +1569,11 @@
       changes={selectedAlertChanges}
       backLabel={alarmTakeover ? 'Not now' : 'Back'}
       onback={() => goTo(alertReturnStep)}
-      onoverride={(cid, createdAt) => {
+      onclaim={() => {
+        form.handleOrDid = selectedAlertDid ?? '';
+        goTo('identity_input');
+      }}
+      onundo={(cid, createdAt) => {
         selectedRecoveryCid = cid;
         selectedRecoveryCreatedAt = createdAt;
         goTo('recovery_override');

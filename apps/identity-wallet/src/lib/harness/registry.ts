@@ -73,12 +73,14 @@ import type {
   RekeyResult,
   SelfHeldKitPreview,
   SelfHeldKitResult,
+  ValueChange,
 } from '$lib/ipc';
 import {
   DEFAULT_PDS_URL,
   RECOVERY_SET_ID,
   RECOVERY_WRONG_SET_ID,
   fakeAppPasswordSecret,
+  seedReview,
   fakeDeviceKeyId,
   fakePlcDid,
   fakeRecoveryKeyId,
@@ -684,16 +686,24 @@ export function buildRegistry(state: WalletState): Registry {
     // ── recovery override ────────────────────────────────────────────────────
     build_recovery_override_cmd: (args): SignedRecoveryOp => {
       const identity = findIdentity(state, didArg(args));
+      // The disputed change, reversed.
+      const review =
+        identity?.alerts.find((c) => c.cid === args.operationCid)?.review ?? seedReview({});
+      const back = (c: ValueChange): ValueChange => ({ id: c.id, old: c.new, new: c.old });
       return {
         diff: {
-          addedKeys: [],
-          removedKeys: [fakeDeviceKeyId(`${didArg(args)}:attacker`)],
-          changedServices: [],
+          addedKeys: review.diff.removedKeys,
+          removedKeys: review.diff.addedKeys,
+          changedServices: review.diff.changedServices.map((s) => ({
+            ...s,
+            oldEndpoint: s.newEndpoint,
+            newEndpoint: s.oldEndpoint,
+          })),
           prevCid: `bafyharnessprev${didArg(args).slice(-6)}`,
         },
-        handleChange: { id: 'handle', old: 'changed.example.com', new: identity?.handle ?? null },
-        changedVerificationMethods: [],
-        keyOrderChanged: false,
+        handleChange: review.handleChange && back(review.handleChange),
+        changedVerificationMethods: review.changedVerificationMethods.map(back),
+        keyOrderChanged: review.keyOrderChanged,
         signedOp: { type: 'plc_operation', recovery: true, did: identity?.did },
       };
     },

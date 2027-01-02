@@ -19,6 +19,8 @@ describe('chipFor', () => {
   it('gives destructive interventions the critical tone with the outcome as label', () => {
     for (const action of [
       'account_takedown',
+      'blob_takedown',
+      'space_takedown',
       'credentials_revoked',
       'claim_code_revoked',
       'device_revoked',
@@ -30,8 +32,10 @@ describe('chipFor', () => {
     }
   });
 
-  it('gives the restore action the safe tone', () => {
-    expect(chipFor(event({ action: 'account_restore' })).chip).toBe('ready');
+  it('gives the restore actions the safe tone', () => {
+    for (const action of ['account_restore', 'blob_restore', 'space_restore']) {
+      expect(chipFor(event({ action })).chip).toBe('ready');
+    }
   });
 
   it('keeps additive and neutral actions informational', () => {
@@ -52,7 +56,7 @@ describe('chipFor', () => {
   it('covers every action word the relay can record', () => {
     // A new relay action must land in an explicit tone bucket (default = info), and the
     // filter-chip vocabulary must include it.
-    expect(AUDIT_ACTIONS).toHaveLength(14);
+    expect(AUDIT_ACTIONS).toHaveLength(18);
     for (const action of AUDIT_ACTIONS) {
       expect(['revoked', 'ready', 'info']).toContain(chipFor(event({ action })).chip);
     }

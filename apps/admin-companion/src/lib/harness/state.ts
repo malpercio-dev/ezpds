@@ -60,7 +60,7 @@ export interface FakeRelay {
   /** Server-wide admin audit log, newest first (matching the relay's ordering). */
   auditEvents: AuditEventEntry[];
   health: ServerHealth;
-  /** Per-account takedown state, keyed by DID. */
+  /** Takedown state, keyed by DID for an account and `did/cid` for one of its blobs. */
   takedowns: Record<string, boolean>;
   /** DIDs of accounts with no readable repo head, which the relay refuses to resync. */
   headlessDids: string[];

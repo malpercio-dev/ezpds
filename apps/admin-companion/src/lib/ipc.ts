@@ -171,14 +171,16 @@ export function revokeAdminDevice(pairingId: string, deviceId: string): Promise<
 }
 
 /**
- * An account's takedown status as the relay reports it — the response shape of both
- * getSubjectStatus and updateSubjectStatus. `$type` is always the account-level
- * `com.atproto.admin.defs#repoRef`; ezpds models no record- or blob-level takedown.
+ * A subject's takedown status as the relay reports it — the response shape of both
+ * getSubjectStatus and updateSubjectStatus. The subject is an account
+ * (`com.atproto.admin.defs#repoRef`) or, with `cid`, one of its blobs (`#repoBlobRef`);
+ * ezpds models no record-level takedown.
  */
 export interface SubjectStatus {
   subject: {
     $type: string;
     did: string;
+    cid?: string;
   };
   takedown: {
     applied: boolean;
@@ -186,25 +188,31 @@ export interface SubjectStatus {
 }
 
 /**
- * Report an account's takedown status from the given pairing's relay via a signed
- * request. An unknown DID is `RELAY_REJECTED` with status 404; a malformed DID is
- * status 400. Throws a {@link RelayClientError}.
+ * Report the takedown status of an account, or of its blob `blob` (a CID), from the given
+ * pairing's relay via a signed request. An unknown DID, or a blob the account does not
+ * hold, is `RELAY_REJECTED` with status 404; a malformed DID is status 400. Throws a
+ * {@link RelayClientError}.
  */
-export function getSubjectStatus(pairingId: string, did: string): Promise<SubjectStatus> {
-  return invoke<SubjectStatus>('get_subject_status', { pairingId, did });
+export function getSubjectStatus(
+  pairingId: string,
+  did: string,
+  blob?: string,
+): Promise<SubjectStatus> {
+  return invoke<SubjectStatus>('get_subject_status', { pairingId, did, blob });
 }
 
 /**
- * Apply (`applied = true`) or clear (`false`) an account-level takedown on the given
- * pairing's relay via a signed request. Idempotent server-side; returns the resulting
+ * Apply (`applied = true`) or clear (`false`) a takedown of an account, or of only its
+ * blob `blob` (a CID), on the given pairing's relay via a signed request. Idempotent server-side; returns the resulting
  * takedown state. This signs — callers must run the biometric gate first.
  */
 export function updateSubjectStatus(
   pairingId: string,
   did: string,
   applied: boolean,
+  blob?: string,
 ): Promise<SubjectStatus> {
-  return invoke<SubjectStatus>('update_subject_status', { pairingId, did, applied });
+  return invoke<SubjectStatus>('update_subject_status', { pairingId, did, blob, applied });
 }
 
 /**

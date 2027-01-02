@@ -1,9 +1,11 @@
 <script lang="ts">
   import { getUrgency, getDeadline } from '$lib/deadline';
   import type { UnauthorizedChange } from '$lib/ipc';
+  import { describeChange, firstUndone } from '$lib/change-copy';
   import { truncateDid } from '$lib/did-doc-utils';
   import { formatTimestamp } from '$lib/datetime';
   import UrgencyBadge from '$lib/components/ui/UrgencyBadge.svelte';
+  import DiffRow from '$lib/components/ui/DiffRow.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import ChevronLeftIcon from '$lib/components/ui/ChevronLeftIcon.svelte';
   import { useCountdown } from '$lib/components/ui/use-countdown.svelte';
@@ -12,13 +14,18 @@
     did,
     changes,
     onback,
-    onoverride,
+    onundo,
+    onclaim,
     backLabel = 'Back',
   }: {
     did: string;
+    /** The open changes, oldest first. */
     changes: UnauthorizedChange[];
     onback: () => void;
-    onoverride: (cid: string, createdAt: string) => void;
+    /** `createdAt` is the time the 72 hours count from, which may be an earlier change's. */
+    onundo: (cid: string, createdAt: string) => void;
+    /** Claim the identity again; offered once this device's key no longer comes first. */
+    onclaim: () => void;
     /**
      * What leaving this screen is called. "Back" when the user navigated here; "Not now"
      * when the app landed them here on launch — the takeover offers one clear action, and
@@ -29,6 +36,16 @@
   } = $props();
 
   const countdown = useCountdown(60_000);
+
+  let cards = $derived(
+    changes.map((change) => {
+      const { createdAt } = firstUndone(change, changes);
+      return { change, copy: describeChange(change), createdAt, deadline: getDeadline(createdAt) };
+    })
+  );
+  let lostControl = $derived(changes.some((c) => c.review?.deviceKeyFirst === false));
+  // One change's own title is the screen's headline; otherwise each card carries its own.
+  let only = $derived(!lostControl && cards.length === 1 ? cards[0] : null);
 </script>
 
 <div class="screen u-screen">
@@ -38,13 +55,22 @@
   </button>
 
   <div class="hero">
-    <h1 class="hero-title">Someone changed your identity</h1>
-    <p class="hero-sub u-body-soft">
-      {changes.length === 1
-        ? 'A key you didn’t authorize was added.'
-        : `${changes.length} unauthorized changes were detected.`}
-      Reverse {changes.length === 1 ? 'it' : 'them'} before the recovery window closes.
-    </p>
+    <h1 class="hero-title">
+      {#if lostControl}
+        This device no longer controls your identity
+      {:else}
+        {only?.copy.title ?? 'Your identity was changed outside Obsign'}
+      {/if}
+    </h1>
+    {#if lostControl}
+      <p class="hero-sub u-body-soft">Another key now ranks above it.</p>
+    {/if}
+    {#if cards.length > 1}
+      <p class="hero-sub u-body-soft">
+        There are {cards.length} changes, oldest first. Undoing one can undo others too. You’ll see
+        what goes back before you confirm.
+      </p>
+    {/if}
   </div>
 
   <div class="identity u-stack-xs">
@@ -53,31 +79,56 @@
   </div>
 
   <div class="cards">
-    {#each changes as change (change.cid)}
-      {@const deadline = getDeadline(change.createdAt)}
+    {#each cards as { change, copy, createdAt, deadline } (change.cid)}
       {@const urgency = getUrgency(deadline, countdown.now)}
       <div class="card">
         <UrgencyBadge {urgency} {deadline} now={countdown.now} />
 
-        <div class="field u-stack-2xs">
-          <span class="k u-label-muted">Signing key</span>
-          <span class="v mono">{change.signingKey ?? 'Unknown key'}</span>
-        </div>
-        <div class="field u-stack-2xs">
-          <span class="k u-label-muted">Detected</span>
-          <span class="v">{formatTimestamp(change.createdAt)}</span>
-        </div>
-        <div class="field u-stack-2xs">
-          <span class="k u-label-muted">Recovery deadline</span>
-          <span class="v">{formatTimestamp(deadline)}</span>
-        </div>
+        {#if !only}<h2 class="card-title u-title-strong">{copy.title}</h2>{/if}
+        <p class="v">
+          {copy.happened}
+          {#if urgency === 'expired'}
+            The 72 hours to undo it have passed.
+          {:else}
+            If that wasn’t you, undo it before {formatTimestamp(deadline)}.
+          {/if}
+        </p>
 
-        <Button disabled={urgency === 'expired'} onclick={() => onoverride(change.cid, change.createdAt)}>
-          {urgency === 'expired' ? 'Recovery window expired' : 'Review & override'}
+        {#each copy.rows as row}
+          <DiffRow {...row} />
+        {/each}
+
+        <div class="field u-stack-2xs">
+          <span class="k u-label-muted">Signed by</span>
+          <span class="v">
+            {change.signingKey
+              ? 'A key that was already on your identity'
+              : 'A key Obsign couldn’t identify'}
+          </span>
+        </div>
+        {#if change.signingKey}
+          <details>
+            <summary>Advanced</summary>
+            <span class="v mono">{change.signingKey}</span>
+          </details>
+        {/if}
+
+        <Button disabled={urgency === 'expired'} onclick={() => onundo(change.cid, createdAt)}>
+          {urgency === 'expired' ? 'Recovery window closed' : 'Undo this change'}
         </Button>
       </div>
     {/each}
   </div>
+
+  {#if lostControl}
+    <div class="u-stack-sm">
+      <p class="u-body-soft">
+        If you can’t undo it, you can claim this identity again, as long as you can still sign in to
+        its account host.
+      </p>
+      <Button variant="secondary" onclick={onclaim}>Claim this identity again</Button>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -121,7 +172,22 @@
     gap: var(--space-md);
   }
 
+  .card-title {
+    margin: 0;
+  }
+  summary {
+    display: flex;
+    align-items: center;
+    min-height: var(--size-tap-target);
+    color: var(--color-accent);
+    font-size: var(--text-label);
+    font-weight: var(--weight-semibold);
+    cursor: pointer;
+  }
+
   .v {
+    margin: 0;
+    overflow-wrap: anywhere;
     font-size: var(--text-body);
     color: var(--color-ink);
     line-height: 1.4;
